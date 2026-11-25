@@ -366,6 +366,7 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 				TitleAppendGeneratedHash:       cmd.Bool("title-append-generated-hash"),
 				FolderTitleAppendGeneratedHash: cmd.Bool("folder-title-append-generated-hash"),
 				ContentAppearance:              metadata.Appearance(cmd.String("content-appearance")),
+				DirectParent:                   cmd.Bool("direct-parent"),
 			},
 			Mode: mark.ModeConfig{
 				CompileOnly: cmd.Bool("compile-only"),
