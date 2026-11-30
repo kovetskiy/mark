@@ -34,8 +34,11 @@ import (
 	"github.com/d2lang/d2/d2lib"
 	"github.com/d2lang/d2/d2renderers/d2svg"
 	"github.com/d2lang/d2/d2themes/d2themescatalog"
+	"github.com/d2lang/d2/lib/imageasset"
 	"github.com/d2lang/d2/lib/imgbundler"
+	"github.com/d2lang/d2/lib/localfile"
 	d2log "github.com/d2lang/d2/lib/log"
+	"github.com/d2lang/d2/lib/netpolicy"
 	"github.com/d2lang/d2/lib/textmeasure"
 	"github.com/d2lang/util-go/go2"
 )
@@ -290,7 +293,7 @@ func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, do
 			return attachment.Attachment{}, fmt.Errorf("diagram %q: %w", title, err)
 		}
 	case local:
-		out, err = imgbundler.BundleLocal(ctx, bundleLogger{logctx.From(ctx)}, doc.path, out, false)
+		out, err = bundleLocal(ctx, doc, out)
 		if err != nil {
 			return attachment.Attachment{}, err
 		}
@@ -433,7 +436,7 @@ func (d document) join(name string) string {
 }
 
 // bundleLocalIn inlines the local images a drawing references, read from the
-// document's fs.FS, as imgbundler.BundleLocal does from disk; references has
+// document's fs.FS, as bundleLocal does from disk; references has
 // checked each. It also returns every image read, each named, for a checksum
 // taken over the source to cover them too.
 func bundleLocalIn(doc document, svg []byte) (out, read []byte, err error) {
@@ -587,9 +590,20 @@ func remoteReferences(svg []byte, bundleRemote bool) (remote bool, err error) {
 // server gave it, so what comes back has to pass the same check the drawing
 // did.
 func fetchRemoteImages(ctx context.Context, svg []byte) ([]byte, error) {
-	out, err := imgbundler.BundleRemote(ctx, bundleLogger{logctx.From(ctx)}, svg, false)
+	resolver, err := newResolver(imageasset.Options{
+		// --d2-bundle-remote is for diagrams the user trusts, which may name
+		// an image served inside their own network.
+		NetworkPolicy: netpolicy.Policy{AllowPrivateNetworks: true},
+	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("failed to bundle remote images: %w", err)
+	}
+	defer resolver.CloseIdleConnections()
+
+	out, err := imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg,
+		imgbundler.BundleOptions{Resolver: resolver, Remote: true})
+	if err != nil {
+		return nil, fmt.Errorf("failed to bundle remote images: %w", err)
 	}
 
 	if err := checkDrawingIsSafe(out); err != nil {
@@ -597,6 +611,55 @@ func fetchRemoteImages(ctx context.Context, svg []byte) ([]byte, error) {
 	}
 
 	return out, nil
+}
+
+// bundleLocal inlines the local images a drawing references, read from disk
+// relative to the document; references has held each to the document's
+// boundary, so d2's own file policy is left open.
+func bundleLocal(ctx context.Context, doc document, svg []byte) ([]byte, error) {
+	resolver, err := newResolver(imageasset.Options{
+		BaseDir:    filepath.Dir(doc.path),
+		LocalFiles: localfile.Unrestricted(),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to bundle local images: %w", err)
+	}
+	defer resolver.CloseIdleConnections()
+
+	out, err := imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg,
+		imgbundler.BundleOptions{Resolver: resolver, Local: true})
+	if err != nil {
+		return nil, fmt.Errorf("failed to bundle local images: %w", err)
+	}
+
+	return out, nil
+}
+
+// newResolver is a resolver for one drawing, with the limits d2's own
+// bundler applies.
+func newResolver(options imageasset.Options) (*imageasset.Resolver, error) {
+	const (
+		maxImageSize         int64 = 32 << 20
+		maxImageReferences         = 4096
+		maxBundledImageBytes int64 = 512 << 20
+		maxDecodedSide             = 32768
+		maxDecodedPixels     int64 = 64 << 20
+	)
+
+	options.Limits = imageasset.Limits{
+		MaxFetchedBytes:           maxImageSize,
+		MaxEncodedBytes:           maxImageSize,
+		MaxDecompressedBytes:      maxImageSize,
+		MaxSVGBytes:               maxImageSize,
+		MaxDecodedWidth:           maxDecodedSide,
+		MaxDecodedHeight:          maxDecodedSide,
+		MaxDecodedPixels:          maxDecodedPixels,
+		MaxAssets:                 maxImageReferences,
+		MaxCumulativeEncodedBytes: maxBundledImageBytes,
+		MaxCumulativeDecodedBytes: maxBundledImageBytes,
+	}
+
+	return imageasset.New(options)
 }
 
 // isRemote reports whether href is an http or https URL.

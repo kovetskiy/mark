@@ -2,6 +2,7 @@ package d2
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,8 +76,9 @@ func TestUnsafeDiagramsAreRefused(t *testing.T) {
 // TestUnsafeLinksAreRefused covers what a diagram can still say for itself.
 //
 // A d2 link is not markup that d2 draws: it is an address that goes into the
-// drawing as the anchor it was written as, so an address that is code rather
-// than a page is mark's to refuse.
+// drawing as the anchor it was written as. d2 refuses an address that is code
+// rather than a page when it compiles the diagram, and mark's own check
+// refuses it in the drawing; either is enough.
 func TestUnsafeLinksAreRefused(t *testing.T) {
 	for name, link := range map[string]string{
 		"a javascript url": "javascript:alert(1)",
@@ -87,14 +89,21 @@ func TestUnsafeLinksAreRefused(t *testing.T) {
 			diagram := []byte("a: click me\na.link: " + link + "\n")
 
 			_, err := Render(context.Background(), "probe", diagram, Options{Output: imageformat.SVG, Scale: 1.0})
-			require.Error(t, err)
-			assert.ErrorIs(t, err, ErrUnsafeDiagram)
+			assertRefusedLink(t, err)
 
 			_, err = Render(context.Background(), "probe", diagram, Options{Browser: browser, Scale: 1.0})
-			require.Error(t, err)
-			assert.ErrorIs(t, err, ErrUnsafeDiagram)
+			assertRefusedLink(t, err)
 		})
 	}
+}
+
+// assertRefusedLink holds err to a link refused by d2 or by mark.
+func assertRefusedLink(t *testing.T, err error) {
+	t.Helper()
+
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrUnsafeDiagram) || strings.Contains(err.Error(), "unsafe URL scheme"),
+		"refused for another reason: %v", err)
 }
 
 // TestLabelsThatOnlyDrawAreStillPublished is the boundary, and the whole reason
