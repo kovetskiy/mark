@@ -8,7 +8,7 @@ require (
 	github.com/chromedp/cdproto v0.160.10
 	github.com/chromedp/chromedp v0.24.0
 	github.com/d2lang/d2 v0.9.0
-	github.com/d2lang/mathjax-go v0.1.1
+	github.com/d2lang/mathjax-go v0.1.2
 	github.com/d2lang/util-go v0.2.0
 	github.com/dreampuf/mermaid.go v0.7.1
 	github.com/rs/zerolog v1.35.1
@@ -28,6 +28,7 @@ require (
 	github.com/alecthomas/chroma/v2 v2.27.0 // indirect
 	github.com/andybalholm/brotli v1.2.6 // indirect
 	github.com/andybalholm/cascadia v1.3.5 // indirect
+	github.com/d2lang/brotli v0.1.0 // indirect
 	github.com/d2lang/dagro v0.2.1 // indirect
 	github.com/d2lang/rough-go v0.2.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.8.4 // indirect
