@@ -616,9 +616,9 @@ func TestRenderPNGChecksumFollowsTheFetchedImage(t *testing.T) {
 }
 
 // TestRenderChecksTheDrawingAfterFetching: what a server answers for a
-// fetched image must not reach the drawing as markup, for either output.
-// Either d2's bundler leaves the Content-Type out, or the check after
-// fetching refuses the drawing.
+// fetched image must not reach the drawing as markup, for either output:
+// either d2's bundler leaves it out, or the check after fetching refuses the
+// drawing.
 func TestRenderChecksTheDrawingAfterFetching(t *testing.T) {
 	picture := greenPNG(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -637,7 +637,11 @@ func TestRenderChecksTheDrawingAfterFetching(t *testing.T) {
 			continue
 		}
 
-		assert.NotContains(t, string(drawn.FileBytes), "onload", output)
+		// A PNG carries no markup to look for.
+		if output == imageformat.SVG {
+			assert.Contains(t, string(drawn.FileBytes), "data:image/png;base64,")
+			assert.NotContains(t, string(drawn.FileBytes), "onload")
+		}
 	}
 }
 

@@ -14,9 +14,11 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +28,7 @@ import (
 	"github.com/kovetskiy/mark/v17/attachment"
 	"github.com/kovetskiy/mark/v17/chrome"
 	"github.com/kovetskiy/mark/v17/imageformat"
+	"github.com/kovetskiy/mark/v17/internal/fspath"
 	"github.com/kovetskiy/mark/v17/internal/logctx"
 	"github.com/rs/zerolog"
 
@@ -44,7 +47,9 @@ import (
 )
 
 // ErrUnsafeDiagram is returned for a diagram that would do something when it is
-// rendered or opened, rather than depict something.
+// rendered or opened, rather than depict something. A link to a javascript:,
+// vbscript: or data: document is refused by d2 as it compiles the diagram,
+// with d2's own error.
 var ErrUnsafeDiagram = errors.New("diagram is not safe to publish")
 
 var renderTimeout = 120 * time.Second
@@ -295,7 +300,7 @@ func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, do
 	case local:
 		out, err = bundleLocal(ctx, doc, out)
 		if err != nil {
-			return attachment.Attachment{}, err
+			return attachment.Attachment{}, fmt.Errorf("failed to bundle local images: %w", err)
 		}
 	}
 
@@ -436,7 +441,7 @@ func (d document) join(name string) string {
 }
 
 // bundleLocalIn inlines the local images a drawing references, read from the
-// document's fs.FS, as bundleLocal does from disk; references has
+// document's fs.FS, as d2's bundler does from disk; references has
 // checked each. It also returns every image read, each named, for a checksum
 // taken over the source to cover them too.
 func bundleLocalIn(doc document, svg []byte) (out, read []byte, err error) {
@@ -586,22 +591,12 @@ func remoteReferences(svg []byte, bundleRemote bool) (remote bool, err error) {
 }
 
 // fetchRemoteImages inlines the remote images a drawing names, and checks the
-// drawing again: the bundler writes each server's Content-Type into it as the
-// server gave it, so what comes back has to pass the same check the drawing
-// did.
+// drawing again, since what the servers answered is now part of it.
 func fetchRemoteImages(ctx context.Context, svg []byte) ([]byte, error) {
-	resolver, err := newResolver(imageasset.Options{
-		// --d2-bundle-remote is for diagrams the user trusts, which may name
-		// an image served inside their own network.
-		NetworkPolicy: netpolicy.Policy{AllowPrivateNetworks: true},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to bundle remote images: %w", err)
-	}
-	defer resolver.CloseIdleConnections()
-
-	out, err := imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg,
-		imgbundler.BundleOptions{Resolver: resolver, Remote: true})
+	// --d2-bundle-remote is for diagrams the user trusts, which may name an
+	// image served inside their own network.
+	out, err := bundle(ctx, svg, imageasset.Options{NetworkPolicy: netpolicy.Policy{AllowPrivateNetworks: true}},
+		imgbundler.BundleOptions{Remote: true})
 	if err != nil {
 		return nil, fmt.Errorf("failed to bundle remote images: %w", err)
 	}
@@ -614,52 +609,122 @@ func fetchRemoteImages(ctx context.Context, svg []byte) ([]byte, error) {
 }
 
 // bundleLocal inlines the local images a drawing references, read from disk
-// relative to the document; references has held each to the document's
-// boundary, so d2's own file policy is left open.
+// relative to the document.
 func bundleLocal(ctx context.Context, doc document, svg []byte) ([]byte, error) {
-	resolver, err := newResolver(imageasset.Options{
-		BaseDir:    filepath.Dir(doc.path),
-		LocalFiles: localfile.Unrestricted(),
-	})
+	dir, err := filepath.Abs(filepath.Dir(doc.path))
 	if err != nil {
-		return nil, fmt.Errorf("failed to bundle local images: %w", err)
-	}
-	defer resolver.CloseIdleConnections()
-
-	out, err := imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg,
-		imgbundler.BundleOptions{Resolver: resolver, Local: true})
-	if err != nil {
-		return nil, fmt.Errorf("failed to bundle local images: %w", err)
+		return nil, err
 	}
 
-	return out, nil
+	files, err := localFiles(doc, dir, svg)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = files.Close() }()
+
+	return bundle(ctx, svg, imageasset.Options{BaseDir: dir, LocalFiles: files},
+		imgbundler.BundleOptions{Local: true})
 }
 
-// newResolver is a resolver for one drawing, with the limits d2's own
-// bundler applies.
-func newResolver(options imageasset.Options) (*imageasset.Resolver, error) {
-	const (
-		maxImageSize         int64 = 32 << 20
-		maxImageReferences         = 4096
-		maxBundledImageBytes int64 = 512 << 20
-		maxDecodedSide             = 32768
-		maxDecodedPixels     int64 = 64 << 20
-	)
+// localFiles is the policy d2 reads a drawing's local images under, dir being
+// the document's directory made absolute.
+//
+// references has held each image to the document's boundary, but by
+// resolving its path and then leaving the read to d2, so a link swapped in
+// between would be followed. A rooted policy reads through an os.Root, which
+// no link leads out of. It is rooted at the boundary's directory: the
+// document's, the one --attachment-root names, or by default whichever of the
+// document's directory and the working directory holds every image.
+//
+// An os.Root refuses a link whose target is absolute, and a name only counts
+// as under the root as written, so an image reached either way is refused here
+// although references allowed it. Only when the default boundary's two
+// directories are apart and the images are in both is d2 left to read any
+// file; when some are in neither, the document's directory refuses them.
+func localFiles(doc document, dir string, svg []byte) (localfile.Policy, error) {
+	switch boundary := doc.root.Boundary(); {
+	case boundary == attachment.BoundaryDocument:
+		return localfile.Rooted(dir)
+	case boundary.NamesDirectory():
+		return localfile.Rooted(string(boundary))
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return localfile.Policy{}, err
+	}
+
+	if _, ok := fspath.Within(cwd, dir); ok {
+		return localfile.Rooted(cwd)
+	}
+
+	if _, ok := fspath.Within(dir, cwd); ok {
+		return localfile.Rooted(dir)
+	}
+
+	switch {
+	case holdsAll(svg, dir, dir):
+		return localfile.Rooted(dir)
+	case holdsAll(svg, dir, cwd):
+		return localfile.Rooted(cwd)
+	case holdsAll(svg, dir, dir, cwd):
+		return localfile.Unrestricted(), nil
+	default:
+		return localfile.Rooted(dir)
+	}
+}
+
+// holdsAll reports whether every local image the drawing names, read relative
+// to dir, is under one of roots as written.
+func holdsAll(svg []byte, dir string, roots ...string) bool {
+	for _, match := range image.FindAllSubmatch(svg, -1) {
+		href := stdhtml.UnescapeString(string(match[1]))
+		if strings.HasPrefix(href, "data:") || isRemote(href) {
+			continue
+		}
+
+		if !filepath.IsAbs(href) {
+			href = filepath.Join(dir, href)
+		}
+
+		if !slices.ContainsFunc(roots, func(root string) bool {
+			_, ok := fspath.Within(root, href)
+			return ok
+		}) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// bundle inlines the images of a drawing that selected picks, through a
+// resolver for this one drawing with the limits d2's own bundler applies.
+func bundle(ctx context.Context, svg []byte, options imageasset.Options, selected imgbundler.BundleOptions) ([]byte, error) {
+	const maxImageSize int64 = 32 << 20
 
 	options.Limits = imageasset.Limits{
 		MaxFetchedBytes:           maxImageSize,
 		MaxEncodedBytes:           maxImageSize,
 		MaxDecompressedBytes:      maxImageSize,
 		MaxSVGBytes:               maxImageSize,
-		MaxDecodedWidth:           maxDecodedSide,
-		MaxDecodedHeight:          maxDecodedSide,
-		MaxDecodedPixels:          maxDecodedPixels,
-		MaxAssets:                 maxImageReferences,
-		MaxCumulativeEncodedBytes: maxBundledImageBytes,
-		MaxCumulativeDecodedBytes: maxBundledImageBytes,
+		MaxDecodedWidth:           32768,
+		MaxDecodedHeight:          32768,
+		MaxDecodedPixels:          64 << 20,
+		MaxAssets:                 4096,
+		MaxCumulativeEncodedBytes: 512 << 20,
+		MaxCumulativeDecodedBytes: 512 << 20,
 	}
 
-	return imageasset.New(options)
+	resolver, err := imageasset.New(options)
+	if err != nil {
+		return nil, err
+	}
+	defer resolver.CloseIdleConnections()
+
+	selected.Resolver = resolver
+
+	return imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg, selected)
 }
 
 // isRemote reports whether href is an http or https URL.
