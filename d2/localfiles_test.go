@@ -14,65 +14,35 @@ import (
 )
 
 // TestLocalFilesRootsAtTheBoundary: d2 reads a drawing's images through an
-// os.Root at the boundary references held them to, and reads any file only
-// where no one directory holds them.
+// os.Root at the boundary references held them to.
 func TestLocalFilesRootsAtTheBoundary(t *testing.T) {
-	project := t.TempDir()
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
 	docs := filepath.Join(project, "docs")
-	elsewhere := t.TempDir()
-	require.NoError(t, os.Mkdir(docs, 0o700))
-
-	drawing := func(hrefs ...string) []byte {
-		var svg []byte
-		for _, href := range hrefs {
-			svg = append(svg, `<image href="`+href+`"`...)
-		}
-
-		return svg
-	}
+	elsewhere := filepath.Join(base, "elsewhere")
+	require.NoError(t, os.MkdirAll(docs, 0o700))
+	require.NoError(t, os.MkdirAll(elsewhere, 0o700))
 
 	for name, c := range map[string]struct {
 		cwd      string
 		dir      string
 		boundary attachment.Boundary
-		svg      []byte
-		root     string // empty: unrestricted
+		root     string
 	}{
 		"the document's directory": {
-			cwd: project, dir: docs, boundary: attachment.BoundaryDocument,
-			svg: drawing("./icon.png"), root: docs,
+			cwd: project, dir: docs, boundary: attachment.BoundaryDocument, root: docs,
 		},
 		"a directory the run names": {
-			cwd: project, dir: docs, boundary: attachment.Boundary(project),
-			svg: drawing("./icon.png"), root: project,
+			cwd: docs, dir: docs, boundary: attachment.Boundary(project), root: project,
 		},
 		"the working directory, holding the document": {
-			cwd: project, dir: docs,
-			svg: drawing("../shared/icon.png"), root: project,
+			cwd: project, dir: docs, root: project,
 		},
 		"the document's directory, holding the working directory": {
-			cwd: docs, dir: project,
-			svg: drawing("./icon.png"), root: project,
+			cwd: docs, dir: project, root: project,
 		},
-		"apart, the images by the document": {
-			cwd: elsewhere, dir: docs,
-			svg: drawing("./icon.png"), root: docs,
-		},
-		"apart, the images in the working directory": {
-			cwd: elsewhere, dir: docs,
-			svg: drawing(filepath.Join(elsewhere, "icon.png")), root: elsewhere,
-		},
-		"apart, images in both": {
-			cwd: elsewhere, dir: docs,
-			svg: drawing("./icon.png", filepath.Join(elsewhere, "icon.png")),
-		},
-		"apart, an image in neither": {
-			cwd: elsewhere, dir: docs,
-			svg: drawing("./icon.png", "/somewhere/else.png"), root: docs,
-		},
-		"data and URLs are not files": {
-			cwd: project, dir: docs, boundary: attachment.BoundaryDocument,
-			svg: drawing("data:image/png;base64,AA==", "https://example.com/x.png"), root: docs,
+		"the two apart": {
+			cwd: elsewhere, dir: docs, root: base,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -83,20 +53,47 @@ func TestLocalFilesRootsAtTheBoundary(t *testing.T) {
 				root: attachment.FSRoot(nil).WithBoundary(c.boundary),
 			}
 
-			files, err := localFiles(doc, c.dir, c.svg)
+			files, err := localFiles(doc, c.dir)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = files.Close() })
 
 			root, rooted := files.RootPath()
-			if c.root == "" {
-				assert.False(t, rooted, "rooted at %s", root)
-				return
-			}
-
 			require.True(t, rooted)
 			assert.Equal(t, c.root, root)
 		})
 	}
+}
+
+func TestSharedDir(t *testing.T) {
+	for _, c := range []struct{ a, b, want string }{
+		{"/a/b", "/a/b", "/a/b"},
+		{"/a/b", "/a/b/c", "/a/b"},
+		{"/a/b/c", "/a/b", "/a/b"},
+		{"/a/b/c", "/a/d", "/a"},
+		{"/a/bc", "/a/b", "/a"},
+		{"/a", "/b", "/"},
+	} {
+		assert.Equal(t, c.want, sharedDir(c.a, c.b), "%s and %s", c.a, c.b)
+	}
+}
+
+// TestRenderSVGFollowsALinkBetweenTheTwoDirectories: under the default
+// boundary, a link from the document's directory into the working directory,
+// apart from it, is read.
+func TestRenderSVGFollowsALinkBetweenTheTwoDirectories(t *testing.T) {
+	base := t.TempDir()
+	docs := filepath.Join(base, "docs")
+	work := filepath.Join(base, "work")
+	require.NoError(t, os.MkdirAll(docs, 0o700))
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "icon.png"), onePixelPNG(t), 0o600))
+	require.NoError(t, os.Symlink(filepath.Join("..", "work", "icon.png"), filepath.Join(docs, "icon.png")))
+	t.Chdir(work)
+
+	got, err := Render(context.Background(), "linked", []byte("a: {icon: ./icon.png}\n"),
+		Options{Output: imageformat.SVG, InputPath: filepath.Join(docs, "doc.md"), Scale: 1.0})
+	require.NoError(t, err)
+	assert.Contains(t, string(got.FileBytes), "data:image/png;base64")
 }
 
 // TestRenderSVGFollowsALinkThatStaysInside: a relative link to an image
