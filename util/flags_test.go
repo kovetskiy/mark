@@ -372,6 +372,22 @@ func TestImageAlignIsCheckedBeforeAnythingIsCreated(t *testing.T) {
 	assert.Contains(t, err.Error(), "center")
 }
 
+func TestImageMaxWidthRefusesANegativeWidth(t *testing.T) {
+	cmd := &cli.Command{Flags: publishFlags(newConfigFile(new(string)))}
+	_, err := checkPublishFlags(mustParseArgs(t, cmd, "mark", "--image-max-width", "-5"))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--image-max-width")
+}
+
+func TestExportImageMaxWidthRefusesANegativeWidth(t *testing.T) {
+	cmd := &cli.Command{Flags: exportFlags(newConfigFile(new(string)))}
+	_, err := CheckExportFlags(mustParseArgs(t, cmd, "mark", "--page-id", "1", "--image-max-width", "-5"))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--image-max-width")
+}
+
 func TestImageAlignAcceptsWhatItDocuments(t *testing.T) {
 	for _, align := range []string{"left", "center", "right", "CENTER", " right "} {
 		t.Run(align, func(t *testing.T) {

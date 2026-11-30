@@ -26,6 +26,8 @@ renderers cannot act on.
 * `ImageAlign` is `left`, `center` or `right`, in any case and with space
   around it, or empty for no alignment. A document's `Image-Align` header takes its place for that
   document.
+* `ImageMaxWidth` caps the width, in pixels, that attached images and rendered
+  diagrams are displayed at, or is 0 for no limit; a negative width is refused.
 
 ## Publishing documents from memory
 

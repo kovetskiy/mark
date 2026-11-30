@@ -280,6 +280,15 @@ You can set the alignment for all images in the page. Common values are `left`, 
 
 **Note**: Images with width >= 760px automatically use `center` instead of the configured alignment, as Confluence requires this for wide images.
 
+The `--image-max-width` CLI option (`MARK_IMAGE_MAX_WIDTH`, `image-max-width` in the config file) caps the width, in pixels, that attached images, rendered diagrams and formulas are displayed at, which keeps screenshots from a high-density display from spilling past the page. `0`, the default, is no limit.
+
+* The attachment keeps its full resolution, so opening the image still shows it sharp.
+* An image its author sized in pixels, with `<img width="...">` or with a height, keeps that size. A percentage width is a share of the capped width.
+* The image is laid out by its capped width, so a cap of 760 or more still centres it, as the note above describes.
+* A formula's height is scaled with its width, so it keeps its shape.
+* The cap reads an image's width from PNG, JPEG, GIF, WebP, BMP and TIFF files, and from an SVG's `width` and `height` in pixels or else its `viewBox`. An image whose width it cannot read is displayed as it would be without it.
+* Give `mark export` the same `--image-max-width` (the variable and the config file key are shared) to have an image the cap sized written without a width, so that publishing it back caps it again. Without it, the width the image was displayed at is written, and counts as the author's.
+
 ## Restrictions
 
 The optional `restrictions` mapping controls who may read or update the page.

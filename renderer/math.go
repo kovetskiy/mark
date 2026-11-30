@@ -2,6 +2,8 @@ package renderer
 
 import (
 	"context"
+	"math"
+	"strconv"
 
 	"github.com/kovetskiy/mark/v17/attachment"
 	"github.com/kovetskiy/mark/v17/chrome"
@@ -24,6 +26,9 @@ type MathConfig struct {
 	// SVG. Scale multiplies the pixels of a PNG one, and is ignored for SVG.
 	Output imageformat.Format
 	Scale  float64
+	// ImageMaxWidth caps the width, in pixels, a formula is displayed at, its
+	// height scaled to match; 0 is no limit.
+	ImageMaxWidth int
 }
 
 // ConfluenceMathRenderer publishes a LaTeX formula as an image.
@@ -115,6 +120,8 @@ func (r *ConfluenceMathRenderer) writeFormula(writer util.BufWriter, equation []
 		r.Attachments.Attach(rendered)
 	}
 
+	width, height := capSize(rendered.Width, rendered.Height, r.Math.ImageMaxWidth)
+
 	err = r.Stdlib.Templates.ExecuteTemplate(
 		writer,
 		"ac:image",
@@ -134,8 +141,8 @@ func (r *ConfluenceMathRenderer) writeFormula(writer util.BufWriter, equation []
 			"",
 			rendered.Width,
 			rendered.Height,
-			rendered.Width,
-			rendered.Height,
+			width,
+			height,
 			"",
 			string(equation),
 			rendered.Filename,
@@ -147,4 +154,22 @@ func (r *ConfluenceMathRenderer) writeFormula(writer util.BufWriter, equation []
 	}
 
 	return ast.WalkContinue, nil
+}
+
+// capSize is width and height, pixel counts, scaled down together to be at
+// most limit wide; a limit of 0 or less, or a size that is not in pixels,
+// leaves them as they are.
+func capSize(width, height string, limit int) (string, string) {
+	capped := capWidth(width, limit)
+	if capped == width {
+		return width, height
+	}
+
+	w, _ := strconv.Atoi(width)
+	h, err := strconv.Atoi(height)
+	if err != nil {
+		return capped, height
+	}
+
+	return capped, strconv.Itoa(int(math.Round(float64(h) * float64(limit) / float64(w))))
 }

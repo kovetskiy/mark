@@ -476,6 +476,7 @@ func macroTransformer(ctx context.Context, path string, opts Options, tmpl *temp
 func (c *ConfluenceExtension) imageRenderer() html.Extension {
 	r := crenderer.NewConfluenceImageRenderer(c.Stdlib, c, c.Path, c.Options.ImageAlign).(*crenderer.ConfluenceImageRenderer)
 	r.Root = c.Options.Root
+	r.ImageMaxWidth = c.Options.ImageMaxWidth
 
 	return r
 }

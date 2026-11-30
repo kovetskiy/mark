@@ -53,6 +53,12 @@ type ExportConfig struct {
 	// <producer>/<version>; empty is "mark/unknown".
 	Generator string
 
+	// ImageMaxWidth is the RenderingConfig.ImageMaxWidth the page was
+	// published with, so that an image the cap sized is written without the
+	// width, and capped again when it is published back. 0 reads every width
+	// as the author's.
+	ImageMaxWidth int
+
 	// Stdout receives the Markdown when Output names no file. Nil discards
 	// it, as PublishConfig.Output does for a library caller that sets nothing;
 	// the Result carries the Markdown either way.
@@ -108,6 +114,7 @@ func exportConfig(config ExportConfig, stdout io.Writer) export.Config {
 		Format:         config.Format,
 		Metadata:       config.Metadata,
 		Generator:      config.Generator,
+		ImageMaxWidth:  config.ImageMaxWidth,
 		Stdout:         stdout,
 	}
 }

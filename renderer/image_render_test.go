@@ -96,3 +96,25 @@ func TestImageFromEscapedLocalPathBecomesAnAttachment(t *testing.T) {
 		require.Len(t, attacher.attachments, 1, markdown)
 	}
 }
+
+// cappedImageRenderers is imageRenderers with --image-max-width set.
+func cappedImageRenderers(t *testing.T, attacher attachment.Attacher, maxWidth int) []html.Extension {
+	t.Helper()
+
+	r := crenderer.NewConfluenceImageRenderer(newStdlib(t), attacher, "../testdata/doc.md", "").(*crenderer.ConfluenceImageRenderer)
+	r.ImageMaxWidth = maxWidth
+
+	return []html.Extension{r, crenderer.NewConfluenceParagraphRenderer(), crenderer.NewConfluenceTextRenderer(false)}
+}
+
+// TestImageMaxWidthCapsDisplayWidth covers --image-max-width: a local image
+// wider than the limit is displayed at the limit, while the published original
+// size stays the file's own, so Confluence still opens the full resolution.
+func TestImageMaxWidthCapsDisplayWidth(t *testing.T) {
+	actual := render(t, "![local](test.png)\n", cappedImageRenderers(t, &collectingAttacher{}, 400))
+	assertWellFormed(t, actual)
+
+	assert.Contains(t, actual, `ac:original-width="1000"`)
+	assert.Contains(t, actual, `ac:width="400"`)
+	assert.NotContains(t, actual, `ac:width="1000"`)
+}

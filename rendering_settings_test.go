@@ -66,6 +66,24 @@ func TestImageAlignIsCheckedBeforeAnythingIsPublished(t *testing.T) {
 	}
 }
 
+// TestImageMaxWidthIsCheckedBeforeAnythingIsPublished: a library caller is
+// held to the rule --image-max-width is, before any page is written.
+func TestImageMaxWidthIsCheckedBeforeAnythingIsPublished(t *testing.T) {
+	rendering := RenderingConfig{ImageMaxWidth: -1}
+
+	err := PublishConfig{Rendering: rendering}.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ImageMaxWidth")
+
+	config, server := renderingFixture(t, rendering)
+	err = Run(context.Background(), config)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ImageMaxWidth")
+	requireNothingWritten(t, server)
+
+	require.NoError(t, PublishConfig{Rendering: RenderingConfig{ImageMaxWidth: 900}}.Validate())
+}
+
 // TestImageAlignAcceptsWhatADocumentHeaderDoes: the field is read as the
 // Image-Align header is, in any case and with space around it, and empty or
 // nothing but space leaves images where they are.

@@ -402,6 +402,7 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 				MathScale:        cmd.Float("math-scale"),
 				Features:         EnabledFeatures(cmd),
 				ImageAlign:       cmd.String("image-align"),
+				ImageMaxWidth:    cmd.Int("image-max-width"),
 				AttachReferenced: cmd.Bool("attach-referenced"),
 				AttachmentRoot:   attachment.Boundary(cmd.String("attachment-root")),
 				IncludePath:      cmd.String("include-path"),
@@ -535,6 +536,7 @@ func RunExport(ctx context.Context, cmd *cli.Command) error {
 		Format:         export.Format(cmd.String("format")),
 		Metadata:       export.Metadata(cmd.String("metadata")),
 		Generator:      generator(cmd.Root().Version),
+		ImageMaxWidth:  cmd.Int("image-max-width"),
 
 		Stdout: os.Stdout,
 	}

@@ -371,6 +371,11 @@ same:
 * An image loses its alignment and placement (`ac:align`, `ac:layout`), and a
   code macro the parameters its info string cannot say (Cloud's breakout
   width).
+* An image displayed narrower than its own width is written with the width it
+  was displayed at, as `<img width="...">`, unless that is the
+  `--image-max-width` the export is given and the image has no height of its
+  own: then it was the cap's, and is written without a width, for the cap to
+  set again (see [Further headers](metadata.md#further-headers)).
 * Inline comment markers are left out: the comments belong to Confluence, and
   `--preserve-comments` puts them back on publish. So are XML comments.
 * A page not below its space's home page is published below the home page, and

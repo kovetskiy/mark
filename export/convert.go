@@ -69,6 +69,13 @@ type Options struct {
 	// article layout's sidebar, which has nowhere else to go, stays in the
 	// body.
 	NoMetadata bool
+
+	// ImageMaxWidth is the --image-max-width the page was published with. An
+	// image displayed at that width, narrower than its own and with no height
+	// of its own, was sized by the cap rather than its author, and is written
+	// without a width so that the next publish caps it again. 0 reads every
+	// width as the author's.
+	ImageMaxWidth int
 }
 
 // Document is a converted page body.

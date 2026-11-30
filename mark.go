@@ -489,7 +489,10 @@ type RenderingConfig struct {
 	// ImageAlign is the alignment of every image in a document that sets no
 	// Image-Align header of its own: "left", "center" or "right", in any case,
 	// or empty for none.
-	ImageAlign       string
+	ImageAlign string
+	// ImageMaxWidth caps the width, in pixels, that attached images and
+	// rendered diagrams are displayed at; 0 is no limit.
+	ImageMaxWidth    int
 	AttachReferenced bool
 	// AttachmentRoot is how far the files a document names may reach, with
 	// symlinks followed: its Attachment: headers, images, files links point
@@ -745,6 +748,13 @@ func (r RenderingConfig) validate() error {
 		return fmt.Errorf(
 			"invalid ImageAlign %q: expected \"left\", \"center\", \"right\", or \"\" for none",
 			r.ImageAlign,
+		)
+	}
+
+	if !rendercheck.IsImageMaxWidth(r.ImageMaxWidth) {
+		return fmt.Errorf(
+			"invalid ImageMaxWidth %d: expected a width in pixels, or 0 for no limit",
+			r.ImageMaxWidth,
 		)
 	}
 
@@ -3498,6 +3508,7 @@ func (c RenderingConfig) markdownOptions(res *resources) markdown.Options {
 		Browser:          res.browser,
 		Mermaid:          res.mermaid,
 		ImageAlign:       imageAlign,
+		ImageMaxWidth:    c.ImageMaxWidth,
 		MermaidScale:     c.MermaidScale,
 		MermaidOutput:    c.MermaidOutput,
 		MermaidBundle:    c.MermaidBundle,
