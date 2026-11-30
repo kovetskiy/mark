@@ -32,9 +32,11 @@ import (
 	"github.com/kovetskiy/mark/v17/internal/logctx"
 	"github.com/rs/zerolog"
 
+	"github.com/d2lang/d2/d2ast"
 	"github.com/d2lang/d2/d2graph"
 	"github.com/d2lang/d2/d2layouts/d2dagrelayout"
 	"github.com/d2lang/d2/d2lib"
+	"github.com/d2lang/d2/d2parser"
 	"github.com/d2lang/d2/d2renderers/d2svg"
 	"github.com/d2lang/d2/d2themes/d2themescatalog"
 	"github.com/d2lang/d2/lib/imageasset"
@@ -47,9 +49,7 @@ import (
 )
 
 // ErrUnsafeDiagram is returned for a diagram that would do something when it is
-// rendered or opened, rather than depict something. A link to a javascript:,
-// vbscript: or data: document is refused by d2 as it compiles the diagram,
-// with d2's own error.
+// rendered or opened, rather than depict something.
 var ErrUnsafeDiagram = errors.New("diagram is not safe to publish")
 
 var renderTimeout = 120 * time.Second
@@ -91,6 +91,10 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS) (out []
 	if err != nil {
 		if imports.refused != nil {
 			return nil, 0, 0, importError{err: err, refused: imports.refused}
+		}
+
+		if unsafeLink(err) {
+			return nil, 0, 0, fmt.Errorf("%w: %w", ErrUnsafeDiagram, err)
 		}
 
 		return nil, 0, 0, err
@@ -725,6 +729,24 @@ func bundle(ctx context.Context, svg []byte, options imageasset.Options, selecte
 	selected.Resolver = resolver
 
 	return imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg, selected)
+}
+
+// unsafeLinkMessage is d2's compile error for a link to a javascript:,
+// vbscript: or data: document, after the line and column it gives first.
+const unsafeLinkMessage = "link uses an unsafe URL scheme"
+
+// unsafeLink reports whether d2 refused to compile a diagram for a link that
+// would run something, which is mark's ErrUnsafeDiagram as much as anything
+// mark refuses itself.
+func unsafeLink(err error) bool {
+	var parsed *d2parser.ParseError
+	if !errors.As(err, &parsed) {
+		return false
+	}
+
+	return slices.ContainsFunc(parsed.Errors, func(e d2ast.Error) bool {
+		return strings.HasSuffix(e.Message, ": "+unsafeLinkMessage)
+	})
 }
 
 // isRemote reports whether href is an http or https URL.
