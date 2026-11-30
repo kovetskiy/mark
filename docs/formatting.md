@@ -468,16 +468,17 @@ Because the file carries what it points at, what it may point at is limited:
   [`--attachment-root`](attachments.md#where-an-attachment-may-come-from)
   narrows. One elsewhere is refused, so a diagram naming `/etc/id_rsa` cannot
   publish it. On disk the image is read from beneath that directory, so a
-  symlink leading out of it is refused at the read too. A symlink whose
-  target is written as an absolute path is refused even when it leads to a
-  file inside: make it relative, `ln -s ../shared/logo.png`, to keep it.
+  symlink changed to lead out of it after the check is refused at the read
+  too. The file is inlined as it is, in whatever format.
 * A **URL** is not fetched unless `--d2-bundle-remote` says so. The request is
   made by the document rather than by you, to any address it names -- a loopback
   or cloud metadata one included -- and the answer is published inside the
   drawing. Set it for documents whose diagrams you trust. Without it, a diagram
   whose icon or `shape: image` names an `http` or `https` URL is refused, and the
   file fails with an error that names the URL and the flag, since Confluence
-  would not resolve the URL from inside the SVG either.
+  would not resolve the URL from inside the SVG either. d2 fetches the image
+  and inlines only a PNG, JPEG, GIF, WebP or SVG, and an SVG without a DTD;
+  another format, such as a BMP or an ICO, fails the file.
 
 A PNG follows the same rule for a URL. The browser that rasterises it loads
 nothing from the network (see [Images in a diagram](#images-in-a-diagram)), so
