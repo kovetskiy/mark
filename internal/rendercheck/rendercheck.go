@@ -31,6 +31,12 @@ func ImageAlign(align string) (string, bool) {
 	return align, align == "left" || align == "center" || align == "right"
 }
 
+// IsImageMaxWidth reports whether width is a display width images can be
+// capped at: a number of pixels, or 0 for no limit.
+func IsImageMaxWidth(width int) bool {
+	return width >= 0
+}
+
 // Features refuses a list of feature names that says two things at once --
 // NoFeatures beside a feature -- or holds a name that is neither NoFeatures
 // nor one of known. A name is compared as written, because that is how it is

@@ -54,6 +54,9 @@ type Options struct {
 	// ImageAlign is where images and diagrams sit on the page: "left",
 	// "center", "right", or "" for Confluence's default.
 	ImageAlign string
+	// ImageMaxWidth caps the width, in pixels, that attached images and
+	// rendered diagrams are displayed at; 0 is no limit.
+	ImageMaxWidth int
 
 	// AttachReferenced uploads a file a link points at, rather than leaving the
 	// link pointing at a path that means nothing once the page is published.
@@ -109,6 +112,7 @@ func (o Options) diagramConfig() crenderer.DiagramConfig {
 		Mermaid:        o.Mermaid,
 		Features:       o.Features,
 		ImageAlign:     o.ImageAlign,
+		ImageMaxWidth:  o.ImageMaxWidth,
 		MermaidOutput:  o.MermaidOutput,
 		MermaidScale:   o.MermaidScale,
 		MermaidBundle:  o.MermaidBundle,
@@ -121,8 +125,9 @@ func (o Options) diagramConfig() crenderer.DiagramConfig {
 // mathConfig is the part of o the math renderer draws with.
 func (o Options) mathConfig() crenderer.MathConfig {
 	return crenderer.MathConfig{
-		Browser: o.Browser,
-		Output:  o.MathOutput,
-		Scale:   o.MathScale,
+		Browser:       o.Browser,
+		Output:        o.MathOutput,
+		Scale:         o.MathScale,
+		ImageMaxWidth: o.ImageMaxWidth,
 	}
 }

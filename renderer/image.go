@@ -78,6 +78,59 @@ func calculateDisplayWidth(originalWidth string, layout string) string {
 	return originalWidth
 }
 
+// capWidth returns width, or limit when width is a pixel count above it. A
+// limit of 0 or less, or a width that is not a pixel count, leaves width as it
+// is.
+func capWidth(width string, limit int) string {
+	if limit <= 0 {
+		return width
+	}
+	if w, err := strconv.Atoi(width); err == nil && w > limit {
+		return strconv.Itoa(limit)
+	}
+	return width
+}
+
+// cappedWidth is the width an image of originalWidth is displayed at before
+// its layout is worked out: explicitWidth resolved against originalWidth, and
+// capped at ImageMaxWidth unless the author gave the image a size in pixels,
+// as a width or as a height that the cap would no longer match.
+func (r *ConfluenceImageRenderer) cappedWidth(explicitWidth, explicitHeight, originalWidth string) string {
+	width := resolveWidth(explicitWidth, originalWidth)
+	if explicitHeight != "" || explicitWidth != "" && !strings.HasSuffix(explicitWidth, "%") {
+		return width
+	}
+
+	return capWidth(width, r.ImageMaxWidth)
+}
+
+// declaredWidth is the width an image whose destination is a URL is displayed
+// at: explicitWidth, unless the URL is that of an attachment the document
+// declared, and ImageMaxWidth caps the file's own width.
+func (r *ConfluenceImageRenderer) declaredWidth(n *ast.Image, explicitWidth, explicitHeight string, source []byte) string {
+	local, ok := ctransformer.AttributeText(n, ctransformer.AttachmentSourceAttribute, source)
+	if !ok || r.ImageMaxWidth <= 0 {
+		return explicitWidth
+	}
+
+	attached, err := attachment.ResolveLocalAttachment(r.Root, filepath.Dir(r.Path), local)
+	if err != nil {
+		return explicitWidth
+	}
+
+	originalWidth, _ := sizeToCap(attached, r.ImageMaxWidth)
+	if originalWidth == "" {
+		return explicitWidth
+	}
+
+	capped := r.cappedWidth(explicitWidth, explicitHeight, originalWidth)
+	if capped == resolveWidth(explicitWidth, originalWidth) {
+		return explicitWidth
+	}
+
+	return capped
+}
+
 // resolveWidth calculates the effective pixel width if explicitWidth is a percentage (e.g. "50%")
 // and originalWidth is known. Otherwise returns explicitWidth or originalWidth.
 func resolveWidth(explicitWidth string, originalWidth string) string {
@@ -102,6 +155,9 @@ type ConfluenceImageRenderer struct {
 	Path        string
 	Attachments attachment.Attacher
 	ImageAlign  string
+	// ImageMaxWidth caps the width, in pixels, an attached image without a
+	// width attribute of its own is displayed at; 0 is no limit.
+	ImageMaxWidth int
 
 	// Root is where a local image is read from; the zero Root is the disk.
 	Root attachment.Root
@@ -167,9 +223,10 @@ func (r *ConfluenceImageRenderer) renderImage(writer util.BufWriter, source []by
 
 	// We were unable to resolve it locally, treat as URL
 	if err != nil {
-		effectiveAlign := calculateAlign(align, explicitWidth)
-		effectiveLayout := calculateLayout(effectiveAlign, explicitWidth)
-		displayWidth := calculateDisplayWidth(explicitWidth, effectiveLayout)
+		width := r.declaredWidth(n, explicitWidth, explicitHeight, source)
+		effectiveAlign := calculateAlign(align, width)
+		effectiveLayout := calculateLayout(effectiveAlign, width)
+		displayWidth := calculateDisplayWidth(width, effectiveLayout)
 
 		err = r.Stdlib.Templates.ExecuteTemplate(
 			writer,
@@ -201,7 +258,8 @@ func (r *ConfluenceImageRenderer) renderImage(writer util.BufWriter, source []by
 	} else {
 		r.Attachments.Attach(attached)
 
-		effectiveWidth := resolveWidth(explicitWidth, attached.Width)
+		originalWidth, originalHeight := sizeToCap(attached, r.ImageMaxWidth)
+		effectiveWidth := r.cappedWidth(explicitWidth, explicitHeight, originalWidth)
 		effectiveAlign := calculateAlign(align, effectiveWidth)
 		effectiveLayout := calculateLayout(effectiveAlign, effectiveWidth)
 		displayWidth := calculateDisplayWidth(effectiveWidth, effectiveLayout)
@@ -223,8 +281,8 @@ func (r *ConfluenceImageRenderer) renderImage(writer util.BufWriter, source []by
 			}{
 				effectiveAlign,
 				effectiveLayout,
-				attached.Width,
-				attached.Height,
+				originalWidth,
+				originalHeight,
 				displayWidth,
 				explicitHeight,
 				n.Title.Value(source),

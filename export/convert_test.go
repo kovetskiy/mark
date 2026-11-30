@@ -593,3 +593,35 @@ func TestConvertEscapesOnlyWhatFeaturesParse(t *testing.T) {
 		assert.Equal(t, want+"\n", convert(t, storage), storage)
 	}
 }
+
+// An image the cap sized is written as the cap's, so that publishing it back
+// caps it again rather than fixing the width; one sized otherwise is the
+// author's.
+func TestConvertLeavesTheWidthTheCapSet(t *testing.T) {
+	image := func(width, height string) string {
+		markup := `<p><ac:image ac:original-width="3232" ac:original-height="1820" ac:custom-width="true" ac:width="` + width + `"`
+		if height != "" {
+			markup += ` ac:height="` + height + `"`
+		}
+
+		return markup + `><ri:attachment ri:filename="s.png"/></ac:image></p>`
+	}
+
+	for name, c := range map[string]struct {
+		width, height string
+		limit         int
+		want          string
+	}{
+		"the cap's width":                   {"900", "", 900, "![](s.png)"},
+		"without the cap":                   {"900", "", 0, `<img src="s.png" width="900" />`},
+		"another width":                     {"600", "", 900, `<img src="s.png" width="600" />`},
+		"the cap's width, with a height":    {"900", "300", 900, `<img src="s.png" width="900" height="300" />`},
+		"the cap's width, wider than image": {"4000", "", 4000, `<img src="s.png" width="4000" />`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc, err := Convert(image(c.width, c.height), Options{ImageMaxWidth: c.limit})
+			require.NoError(t, err)
+			assert.Contains(t, doc.Markdown, c.want)
+		})
+	}
+}

@@ -6,6 +6,11 @@ import (
 	"github.com/yuin/goldmark/v2/text"
 )
 
+// AttachmentSourceAttribute names the image attribute holding the local file
+// an image's destination was rewritten from, for the renderer to read the
+// image's size from.
+const AttachmentSourceAttribute = "mark:attachment-source"
+
 // AttachmentTransformer points links and images at the attachments uploaded
 // for them.
 //
@@ -78,6 +83,7 @@ func (t *AttachmentTransformer) Transform(doc *ast.Document, reader text.Reader,
 				// though, and still is.
 				if _, ok := node.(*ast.Image); ok {
 					*destination = PlainValue(resolved)
+					SetAttributeText(node, AttachmentSourceAttribute, candidate)
 				} else {
 					*destination = SourceValue(resolved)
 				}

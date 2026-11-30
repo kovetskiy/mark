@@ -468,6 +468,12 @@ func publishFlags(config *configFile) []cli.Flag {
 			Usage:   "set image alignment (left, center, right). Can be overridden per-file via the Image-Align header.",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_IMAGE_ALIGN"), config.value("image-align")),
 		},
+		&cli.IntFlag{
+			Name:    "image-max-width",
+			Value:   0,
+			Usage:   "display attached images and rendered diagrams at most this many pixels wide; the attachment keeps its full resolution. An image sized in pixels, with an img width attribute or a height, keeps its size. 0 is no limit.",
+			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_IMAGE_MAX_WIDTH"), config.value("image-max-width")),
+		},
 		&cli.StringFlag{
 			Name:      "page-header",
 			Value:     "",
@@ -553,6 +559,15 @@ func exportFlags(config *configFile) []cli.Flag {
 			Usage:   "write the Markdown only, and download no attachments. The document still refers to them where they would have been written.",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_NO_ATTACHMENTS"), config.value("no-attachments")),
 		},
+		// The same setting as publish's, from the same variable and key, so
+		// that a page exported with the configuration it was published with
+		// reads the widths the cap set as the cap's.
+		&cli.IntFlag{
+			Name:    "image-max-width",
+			Value:   0,
+			Usage:   "the --image-max-width the page was published with: an image displayed at that width, narrower than its own, is written without a width, so that publishing it back caps it again. 0 reads every width as the author's.",
+			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_IMAGE_MAX_WIDTH"), config.value("image-max-width")),
+		},
 		// Typed for the run, as --recursive is on the page commands: the
 		// name is the same flag's there, and a configuration file setting it
 		// for one would read as setting it for all.
@@ -609,6 +624,13 @@ func CheckExportFlags(ctx context.Context, command *cli.Command) (context.Contex
 		if page[name] != "" {
 			named = append(named, flagName(command, name))
 		}
+	}
+
+	if !rendercheck.IsImageMaxWidth(command.Int("image-max-width")) {
+		return ctx, fmt.Errorf(
+			"invalid value for --image-max-width: %d (expected 0 for no limit, or a width in pixels)",
+			command.Int("image-max-width"),
+		)
 	}
 
 	format, err := export.ParseFormat(command.String("format"))
@@ -771,6 +793,13 @@ func checkPublishFlags(context context.Context, command *cli.Command) (context.C
 				imageAlign,
 			)
 		}
+	}
+
+	if !rendercheck.IsImageMaxWidth(command.Int("image-max-width")) {
+		return context, fmt.Errorf(
+			"invalid value for --image-max-width: %d (expected 0 for no limit, or a width in pixels)",
+			command.Int("image-max-width"),
+		)
 	}
 
 	outputs, err := imageOutputs(command)

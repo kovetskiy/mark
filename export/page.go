@@ -70,6 +70,10 @@ type Config struct {
 	// <producer>/<version>; empty is "mark/unknown".
 	Generator string
 
+	// ImageMaxWidth is the --image-max-width the page was published with; see
+	// Options.ImageMaxWidth.
+	ImageMaxWidth int
+
 	// Documents are the other pages exported with this one. A link to one of
 	// them, or a URL of one pasted into the body, is written as a relative link
 	// to its file. Nil writes every page link as ac:Title.
@@ -322,7 +326,7 @@ func preparePage(ctx context.Context, api *confluence.API, cfg Config, beside []
 	doc, err := Convert(page.Body.Storage.Value, Options{
 		Space: space, Title: page.Title, AttachmentPath: pathOf, PagePath: pagePath, PageURL: pageAddress, PageURLPath: pageURLPath,
 		Reading: okf, FrontMatter: !okf && spelling == MetadataFrontMatter,
-		NoMetadata: !okf && spelling == MetadataNone,
+		NoMetadata: !okf && spelling == MetadataNone, ImageMaxWidth: cfg.ImageMaxWidth,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("unable to convert page %s: %w", page.ID, err)

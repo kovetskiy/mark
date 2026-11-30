@@ -37,6 +37,9 @@ type DiagramConfig struct {
 	// ImageAlign is where a diagram sits on the page: "left", "center",
 	// "right", or "" for Confluence's default.
 	ImageAlign string
+	// ImageMaxWidth caps the width, in pixels, a diagram is displayed at;
+	// 0 is no limit.
+	ImageMaxWidth int
 
 	// MermaidOutput is the image a diagram is published as, PNG (the
 	// default) or SVG. MermaidScale multiplies the pixels of a PNG one and
@@ -176,9 +179,10 @@ func (r *ConfluenceFencedCodeBlockRenderer) renderFencedCodeBlock(writer util.Bu
 		}
 		r.Attachments.Attach(attachment)
 
-		effectiveAlign := calculateAlign(r.Diagrams.ImageAlign, attachment.Width)
-		effectiveLayout := calculateLayout(effectiveAlign, attachment.Width)
-		displayWidth := calculateDisplayWidth(attachment.Width, effectiveLayout)
+		width := capWidth(attachment.Width, r.Diagrams.ImageMaxWidth)
+		effectiveAlign := calculateAlign(r.Diagrams.ImageAlign, width)
+		effectiveLayout := calculateLayout(effectiveAlign, width)
+		displayWidth := calculateDisplayWidth(width, effectiveLayout)
 
 		err = r.Stdlib.Templates.ExecuteTemplate(
 			writer,
@@ -230,9 +234,10 @@ func (r *ConfluenceFencedCodeBlockRenderer) renderFencedCodeBlock(writer util.Bu
 		}
 		r.Attachments.Attach(att)
 
-		effectiveAlign := calculateAlign(r.Diagrams.ImageAlign, att.Width)
-		effectiveLayout := calculateLayout(effectiveAlign, att.Width)
-		displayWidth := calculateDisplayWidth(att.Width, effectiveLayout)
+		width := capWidth(att.Width, r.Diagrams.ImageMaxWidth)
+		effectiveAlign := calculateAlign(r.Diagrams.ImageAlign, width)
+		effectiveLayout := calculateLayout(effectiveAlign, width)
+		displayWidth := calculateDisplayWidth(width, effectiveLayout)
 
 		err = r.Stdlib.Templates.ExecuteTemplate(
 			writer,

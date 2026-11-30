@@ -25,6 +25,12 @@ func TestImageAlign(t *testing.T) {
 	assert.False(t, ok)
 }
 
+func TestIsImageMaxWidth(t *testing.T) {
+	assert.True(t, IsImageMaxWidth(0))
+	assert.True(t, IsImageMaxWidth(900))
+	assert.False(t, IsImageMaxWidth(-1))
+}
+
 func TestFeatures(t *testing.T) {
 	known := []string{"math", "mermaid"}
 

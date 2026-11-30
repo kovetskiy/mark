@@ -2,6 +2,7 @@ package export
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -782,7 +783,8 @@ func (w *inlineWriter) imageMarkdown(n *node, use bool) (string, bool) {
 	width := n.attr("ac:width")
 	height := n.attr("ac:height")
 
-	sized := height != "" || (width != "" && width != n.attr("ac:original-width"))
+	sized := height != "" || (width != "" && width != n.attr("ac:original-width") &&
+		!cappedBy(width, n.attr("ac:original-width"), w.c.opts.ImageMaxWidth))
 	if sized {
 		var b strings.Builder
 		b.WriteString(`<img src="` + escapeAttr(src) + `"`)
@@ -804,4 +806,13 @@ func (w *inlineWriter) imageMarkdown(n *node, use bool) (string, bool) {
 	}
 
 	return "![" + escapeInline(alt, inlineOptions{table: w.ctx.table}) + "](" + destination(src) + linkTitle(title) + ")", true
+}
+
+// cappedBy reports whether an image displayed at width, of originalWidth, is
+// one --image-max-width set at limit capped: limit wide, and narrower than
+// itself.
+func cappedBy(width, originalWidth string, limit int) bool {
+	original, err := strconv.Atoi(originalWidth)
+
+	return limit > 0 && err == nil && original > limit && width == strconv.Itoa(limit)
 }

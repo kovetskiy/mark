@@ -116,3 +116,28 @@ func TestResolveWidth(t *testing.T) {
 		})
 	}
 }
+
+func TestCapWidth(t *testing.T) {
+	tests := []struct {
+		name     string
+		width    string
+		limit    int
+		expected string
+	}{
+		{"No limit leaves width unchanged", "3232", 0, "3232"},
+		{"Negative limit leaves width unchanged", "3232", -1, "3232"},
+		{"Width above limit is capped", "3232", 900, "900"},
+		{"Width at limit is unchanged", "900", 900, "900"},
+		{"Width below limit is unchanged", "624", 900, "624"},
+		{"Unknown width stays unknown", "", 900, ""},
+		{"Percentage is not a pixel count", "50%", 900, "50%"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if result := capWidth(tt.width, tt.limit); result != tt.expected {
+				t.Errorf("capWidth(%q, %d) = %q, want %q", tt.width, tt.limit, result, tt.expected)
+			}
+		})
+	}
+}
