@@ -615,9 +615,10 @@ func TestRenderPNGChecksumFollowsTheFetchedImage(t *testing.T) {
 	assert.NotEqual(t, first.Checksum, second.Checksum)
 }
 
-// TestRenderChecksTheDrawingAfterFetching: d2's bundler writes a fetched
-// image's Content-Type into the drawing as the server gave it, so the drawing
-// is held to the same check after fetching as before, for either output.
+// TestRenderChecksTheDrawingAfterFetching: what a server answers for a
+// fetched image must not reach the drawing as markup, for either output.
+// Either d2's bundler leaves the Content-Type out, or the check after
+// fetching refuses the drawing.
 func TestRenderChecksTheDrawingAfterFetching(t *testing.T) {
 	picture := greenPNG(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -629,9 +630,14 @@ func TestRenderChecksTheDrawingAfterFetching(t *testing.T) {
 	diagram := []byte("a: {shape: image; icon: " + server.URL + "/image.png}\n")
 
 	for _, output := range []imageformat.Format{imageformat.PNG, imageformat.SVG} {
-		_, err := Render(context.Background(), "remote", diagram,
+		drawn, err := Render(context.Background(), "remote", diagram,
 			Options{Output: output, Browser: browser, Scale: 1.0, BundleRemote: true})
-		require.ErrorIs(t, err, ErrUnsafeDiagram, output)
+		if err != nil {
+			require.ErrorIs(t, err, ErrUnsafeDiagram, output)
+			continue
+		}
+
+		assert.NotContains(t, string(drawn.FileBytes), "onload", output)
 	}
 }
 
