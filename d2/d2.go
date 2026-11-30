@@ -620,7 +620,7 @@ func bundleLocal(ctx context.Context, doc document, svg []byte) ([]byte, error) 
 		return nil, err
 	}
 
-	files, err := localFiles(doc, dir, svg)
+	files, err := localFiles(doc, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -637,15 +637,15 @@ func bundleLocal(ctx context.Context, doc document, svg []byte) ([]byte, error) 
 // resolving its path and then leaving the read to d2, so a link swapped in
 // between would be followed. A rooted policy reads through an os.Root, which
 // no link leads out of. It is rooted at the boundary's directory: the
-// document's, the one --attachment-root names, or by default whichever of the
-// document's directory and the working directory holds every image.
+// document's, or the one --attachment-root names. The default boundary is two
+// directories, the document's and the working directory, so it is rooted at
+// the one they share: the outer one when either holds the other, so that a
+// link from one to the other stays inside.
 //
 // An os.Root refuses a link whose target is absolute, and a name only counts
 // as under the root as written, so an image reached either way is refused here
-// although references allowed it. Only when the default boundary's two
-// directories are apart and the images are in both is d2 left to read any
-// file; when some are in neither, the document's directory refuses them.
-func localFiles(doc document, dir string, svg []byte) (localfile.Policy, error) {
+// although references allowed it.
+func localFiles(doc document, dir string) (localfile.Policy, error) {
 	switch boundary := doc.root.Boundary(); {
 	case boundary == attachment.BoundaryDocument:
 		return localfile.Rooted(dir)
@@ -658,48 +658,24 @@ func localFiles(doc document, dir string, svg []byte) (localfile.Policy, error) 
 		return localfile.Policy{}, err
 	}
 
-	if _, ok := fspath.Within(cwd, dir); ok {
-		return localfile.Rooted(cwd)
-	}
-
-	if _, ok := fspath.Within(dir, cwd); ok {
-		return localfile.Rooted(dir)
-	}
-
-	switch {
-	case holdsAll(svg, dir, dir):
-		return localfile.Rooted(dir)
-	case holdsAll(svg, dir, cwd):
-		return localfile.Rooted(cwd)
-	case holdsAll(svg, dir, dir, cwd):
-		return localfile.Unrestricted(), nil
-	default:
-		return localfile.Rooted(dir)
-	}
+	return localfile.Rooted(sharedDir(dir, cwd))
 }
 
-// holdsAll reports whether every local image the drawing names, read relative
-// to dir, is under one of roots as written.
-func holdsAll(svg []byte, dir string, roots ...string) bool {
-	for _, match := range image.FindAllSubmatch(svg, -1) {
-		href := stdhtml.UnescapeString(string(match[1]))
-		if strings.HasPrefix(href, "data:") || isRemote(href) {
-			continue
+// sharedDir is the deepest directory holding both a and b, absolute paths,
+// as written.
+func sharedDir(a, b string) string {
+	for {
+		if _, ok := fspath.Within(a, b); ok {
+			return a
 		}
 
-		if !filepath.IsAbs(href) {
-			href = filepath.Join(dir, href)
+		parent := filepath.Dir(a)
+		if parent == a {
+			return a
 		}
 
-		if !slices.ContainsFunc(roots, func(root string) bool {
-			_, ok := fspath.Within(root, href)
-			return ok
-		}) {
-			return false
-		}
+		a = parent
 	}
-
-	return true
 }
 
 // bundle inlines the images of a drawing that selected picks, through a
