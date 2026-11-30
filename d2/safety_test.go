@@ -2,7 +2,6 @@ package d2
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -77,8 +76,8 @@ func TestUnsafeDiagramsAreRefused(t *testing.T) {
 //
 // A d2 link is not markup that d2 draws: it is an address that goes into the
 // drawing as the anchor it was written as. d2 refuses an address that is code
-// rather than a page when it compiles the diagram, and mark's own check
-// refuses it in the drawing; either is enough.
+// rather than a page as it compiles the diagram, and that refusal is
+// ErrUnsafeDiagram like any of mark's own.
 func TestUnsafeLinksAreRefused(t *testing.T) {
 	for name, link := range map[string]string{
 		"a javascript url": "javascript:alert(1)",
@@ -89,21 +88,28 @@ func TestUnsafeLinksAreRefused(t *testing.T) {
 			diagram := []byte("a: click me\na.link: " + link + "\n")
 
 			_, err := Render(context.Background(), "probe", diagram, Options{Output: imageformat.SVG, Scale: 1.0})
-			assertRefusedLink(t, err)
+			require.ErrorIs(t, err, ErrUnsafeDiagram)
 
 			_, err = Render(context.Background(), "probe", diagram, Options{Browser: browser, Scale: 1.0})
-			assertRefusedLink(t, err)
+			require.ErrorIs(t, err, ErrUnsafeDiagram)
 		})
 	}
 }
 
-// assertRefusedLink holds err to a link refused by d2 or by mark.
-func assertRefusedLink(t *testing.T, err error) {
-	t.Helper()
+// TestASafeLinkIsPublished: only a link that would run something is refused.
+func TestASafeLinkIsPublished(t *testing.T) {
+	_, err := Render(context.Background(), "probe", []byte("a: click me\na.link: https://example.com\n"),
+		Options{Output: imageformat.SVG, Scale: 1.0})
+	require.NoError(t, err)
+}
 
+// TestAnotherCompileErrorIsNotUnsafe: a diagram d2 cannot compile for any
+// other reason is not reported as unsafe.
+func TestAnotherCompileErrorIsNotUnsafe(t *testing.T) {
+	_, err := Render(context.Background(), "probe", []byte("a.width: wide\n"),
+		Options{Output: imageformat.SVG, Scale: 1.0})
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, ErrUnsafeDiagram) || strings.Contains(err.Error(), "unsafe URL scheme"),
-		"refused for another reason: %v", err)
+	assert.NotErrorIs(t, err, ErrUnsafeDiagram)
 }
 
 // TestLabelsThatOnlyDrawAreStillPublished is the boundary, and the whole reason
