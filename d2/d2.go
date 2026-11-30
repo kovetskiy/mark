@@ -41,7 +41,6 @@ import (
 	"github.com/d2lang/d2/d2themes/d2themescatalog"
 	"github.com/d2lang/d2/lib/imageasset"
 	"github.com/d2lang/d2/lib/imgbundler"
-	"github.com/d2lang/d2/lib/localfile"
 	d2log "github.com/d2lang/d2/lib/log"
 	"github.com/d2lang/d2/lib/netpolicy"
 	"github.com/d2lang/d2/lib/textmeasure"
@@ -115,11 +114,17 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS) (out []
 	}
 
 	topLeft, bottomRight := diagram.BoundingBox()
+	width = bottomRight.X - topLeft.X + 2*diagramPad
+	height = bottomRight.Y - topLeft.Y + 2*diagramPad
 
-	return out,
-		bottomRight.X - topLeft.X + 2*diagramPad,
-		bottomRight.Y - topLeft.Y + 2*diagramPad,
-		nil
+	// A diagram's own d2-config scale is drawn into the SVG's size, which d2
+	// takes from it when the options leave the scale unset.
+	if renderOpts.Scale != nil {
+		width = int(math.Round(float64(width) * *renderOpts.Scale))
+		height = int(math.Round(float64(height) * *renderOpts.Scale))
+	}
+
+	return out, width, height, nil
 }
 
 // Options say how Render draws a diagram.
@@ -195,7 +200,7 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 		var local bool
 		local, remote, err = references(out, doc, bundleRemote)
 		if err == nil && local {
-			out, images, err = bundleLocalIn(doc, out)
+			out, images, err = bundleLocal(doc, out)
 		}
 	} else {
 		remote, err = remoteReferences(out, bundleRemote)
@@ -278,16 +283,14 @@ func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, do
 	// A PNG carries what a diagram references by being a picture of it. An SVG
 	// carries the reference itself, and Confluence serves the attachment from
 	// its own host, where a path relative to the document resolves to nothing
-	// and a remote image may be blocked. Both are inlined here, which is what
-	// d2's own --bundle does.
+	// and a remote image may be blocked. Both are inlined here, as d2's own
+	// --bundle does.
 	logctx.From(ctx).Debug().Msgf("Bundling what the diagram references: %q", title)
 
-	// Every reference is judged before any of them is fetched, because the
-	// bundler decides for itself what a name means: it reads an absolute path
-	// as written, joins a relative one to wherever it was told the document is,
-	// and fetches any URL with a client that follows redirects to anywhere at
-	// all. None of that is reachable through its API, so the only place to say
-	// no is here, before it is asked.
+	// Every reference is judged before any of them is read or fetched: a file
+	// against the document's boundary, and a URL against --d2-bundle-remote,
+	// whose fetches d2's bundler makes with a client that follows redirects to
+	// anywhere at all.
 	local, remote, err := references(out, doc, bundleRemote)
 	if err != nil {
 		return attachment.Attachment{}, fmt.Errorf("diagram %q: %w", title, err)
@@ -295,16 +298,10 @@ func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, do
 
 	// Files first: what a server answers is written into the drawing, and
 	// only the references judged above may be read.
-	switch {
-	case local && doc.inFS():
-		out, _, err = bundleLocalIn(doc, out)
+	if local {
+		out, _, err = bundleLocal(doc, out)
 		if err != nil {
 			return attachment.Attachment{}, fmt.Errorf("diagram %q: %w", title, err)
-		}
-	case local:
-		out, err = bundleLocal(ctx, doc, out)
-		if err != nil {
-			return attachment.Attachment{}, fmt.Errorf("failed to bundle local images: %w", err)
 		}
 	}
 
@@ -444,11 +441,16 @@ func (d document) join(name string) string {
 	return filepath.Join(filepath.Dir(d.path), name)
 }
 
-// bundleLocalIn inlines the local images a drawing references, read from the
-// document's fs.FS, as d2's bundler does from disk; references has
-// checked each. It also returns every image read, each named, for a checksum
-// taken over the source to cover them too.
-func bundleLocalIn(doc document, svg []byte) (out, read []byte, err error) {
+// bundleLocal inlines the local images a drawing references, which
+// references has checked. It also returns every image read, each named, for a
+// checksum taken over the source to cover them too.
+func bundleLocal(doc document, svg []byte) (out, read []byte, err error) {
+	readImage, done, err := localImages(doc)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer done()
+
 	// One pass, each image read once however often it is drawn.
 	inlined := map[string][]byte{}
 	svg = image.ReplaceAllFunc(svg, func(match []byte) []byte {
@@ -465,7 +467,7 @@ func bundleLocalIn(doc document, svg []byte) (out, read []byte, err error) {
 			return done
 		}
 
-		content, readErr := doc.root.ReadFile(doc.join(href))
+		content, readErr := readImage(href)
 		if readErr != nil {
 			err = fmt.Errorf("references %q: %w", href, readErr)
 			return match
@@ -481,13 +483,99 @@ func bundleLocalIn(doc document, svg []byte) (out, read []byte, err error) {
 		return nil, nil, err
 	}
 
-	// The type is guessed from the name, as the bundler guesses it, so what
-	// came of it has to pass the check the drawing did.
+	// The type is guessed from the name, so what came of it has to pass the
+	// check the drawing did.
 	if err := checkDrawingIsSafe(svg); err != nil {
 		return nil, nil, err
 	}
 
 	return svg, read, nil
+}
+
+// localImages reads the local images a drawing names: from the document's
+// fs.FS, or from disk through an os.Root at the document's boundary.
+//
+// references has held each image to that boundary by resolving its path, so
+// on disk the name is resolved the same way and read from beneath the root:
+// a link swapped in after the check is held to the root rather than followed
+// out of it.
+func localImages(doc document) (read func(name string) ([]byte, error), done func(), err error) {
+	if doc.inFS() {
+		return func(name string) ([]byte, error) { return doc.root.ReadFile(doc.join(name)) }, func() {}, nil
+	}
+
+	dir, err := filepath.Abs(filepath.Dir(doc.path))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	dir = fspath.ResolveDeepest(dir)
+
+	rootDir, err := boundaryDir(doc.root.Boundary(), dir)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	read = func(name string) ([]byte, error) {
+		if !filepath.IsAbs(name) {
+			name = filepath.Join(dir, name)
+		}
+
+		rel, ok := fspath.Within(rootDir, fspath.ResolveDeepest(name))
+		if !ok {
+			return nil, fmt.Errorf("%w: it is outside %s", attachment.ErrOutsideProject, rootDir)
+		}
+
+		content, err := root.ReadFile(rel)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if _, ok := fspath.Within(rootDir, fspath.ResolveDeepest(name)); !ok {
+				return nil, fmt.Errorf("%w: it now leads outside %s: %w", attachment.ErrOutsideProject, rootDir, err)
+			}
+		}
+
+		return content, err
+	}
+
+	return read, func() { _ = root.Close() }, nil
+}
+
+// boundaryDir is the directory on disk a document's files are held to, with
+// symlinks resolved, dir being the document's directory resolved the same
+// way: the document's under BoundaryDocument; by default the deepest one
+// holding both it and the working directory, either of which a file may be
+// in; and under a boundary naming a directory, whichever of that and the
+// default is inside the other, since a file has to be inside both.
+func boundaryDir(boundary attachment.Boundary, dir string) (string, error) {
+	if boundary == attachment.BoundaryDocument {
+		return dir, nil
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+
+	shared := sharedDir(dir, fspath.ResolveDeepest(cwd))
+	if !boundary.NamesDirectory() {
+		return shared, nil
+	}
+
+	named, err := filepath.Abs(string(boundary))
+	if err != nil {
+		return "", err
+	}
+
+	named = fspath.ResolveDeepest(named)
+	if _, ok := fspath.Within(named, shared); ok {
+		return shared, nil
+	}
+
+	return named, nil
 }
 
 // appendRead adds a file read for a diagram to read, named, in the form a
@@ -497,9 +585,9 @@ func appendRead(read []byte, name string, content []byte) []byte {
 	return append(read, content...)
 }
 
-// imageType is the media type d2's bundler gives a local image: by its
-// extension, or else by its content, an SVG read as XML or as bytes being an
-// SVG all the same.
+// imageType is the media type a local image is inlined as: by its extension,
+// or else by its content, an SVG read as XML or as bytes being an SVG all the
+// same.
 func imageType(name string, content []byte) string {
 	mimeType := mime.TypeByExtension(path.Ext(name))
 	if mimeType == "" {
@@ -597,12 +685,9 @@ func remoteReferences(svg []byte, bundleRemote bool) (remote bool, err error) {
 // fetchRemoteImages inlines the remote images a drawing names, and checks the
 // drawing again, since what the servers answered is now part of it.
 func fetchRemoteImages(ctx context.Context, svg []byte) ([]byte, error) {
-	// --d2-bundle-remote is for diagrams the user trusts, which may name an
-	// image served inside their own network.
-	out, err := bundle(ctx, svg, imageasset.Options{NetworkPolicy: netpolicy.Policy{AllowPrivateNetworks: true}},
-		imgbundler.BundleOptions{Remote: true})
+	out, err := bundleRemoteImages(ctx, svg)
 	if err != nil {
-		return nil, fmt.Errorf("failed to bundle remote images: %w", err)
+		return nil, err
 	}
 
 	if err := checkDrawingIsSafe(out); err != nil {
@@ -612,53 +697,36 @@ func fetchRemoteImages(ctx context.Context, svg []byte) ([]byte, error) {
 	return out, nil
 }
 
-// bundleLocal inlines the local images a drawing references, read from disk
-// relative to the document.
-func bundleLocal(ctx context.Context, doc document, svg []byte) ([]byte, error) {
-	dir, err := filepath.Abs(filepath.Dir(doc.path))
+// bundleRemoteImages has d2's bundler fetch and inline the remote images a
+// drawing names, through a resolver for this one drawing with the limits d2's
+// own bundler applies. It is a variable for the tests.
+var bundleRemoteImages = func(ctx context.Context, svg []byte) ([]byte, error) {
+	const maxImageSize int64 = 32 << 20
+
+	resolver, err := imageasset.New(imageasset.Options{
+		// --d2-bundle-remote is for diagrams the user trusts, which may name
+		// an image served inside their own network.
+		NetworkPolicy: netpolicy.Policy{AllowPrivateNetworks: true},
+		Limits: imageasset.Limits{
+			MaxFetchedBytes:           maxImageSize,
+			MaxEncodedBytes:           maxImageSize,
+			MaxDecompressedBytes:      maxImageSize,
+			MaxSVGBytes:               maxImageSize,
+			MaxDecodedWidth:           32768,
+			MaxDecodedHeight:          32768,
+			MaxDecodedPixels:          64 << 20,
+			MaxAssets:                 4096,
+			MaxCumulativeEncodedBytes: 512 << 20,
+			MaxCumulativeDecodedBytes: 512 << 20,
+		},
+	})
 	if err != nil {
 		return nil, err
 	}
+	defer resolver.CloseIdleConnections()
 
-	files, err := localFiles(doc, dir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = files.Close() }()
-
-	return bundle(ctx, svg, imageasset.Options{BaseDir: dir, LocalFiles: files},
-		imgbundler.BundleOptions{Local: true})
-}
-
-// localFiles is the policy d2 reads a drawing's local images under, dir being
-// the document's directory made absolute.
-//
-// references has held each image to the document's boundary, but by
-// resolving its path and then leaving the read to d2, so a link swapped in
-// between would be followed. A rooted policy reads through an os.Root, which
-// no link leads out of. It is rooted at the boundary's directory: the
-// document's, or the one --attachment-root names. The default boundary is two
-// directories, the document's and the working directory, so it is rooted at
-// the one they share: the outer one when either holds the other, so that a
-// link from one to the other stays inside.
-//
-// An os.Root refuses a link whose target is absolute, and a name only counts
-// as under the root as written, so an image reached either way is refused here
-// although references allowed it.
-func localFiles(doc document, dir string) (localfile.Policy, error) {
-	switch boundary := doc.root.Boundary(); {
-	case boundary == attachment.BoundaryDocument:
-		return localfile.Rooted(dir)
-	case boundary.NamesDirectory():
-		return localfile.Rooted(string(boundary))
-	}
-
-	cwd, err := os.Getwd()
-	if err != nil {
-		return localfile.Policy{}, err
-	}
-
-	return localfile.Rooted(sharedDir(dir, cwd))
+	return imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg,
+		imgbundler.BundleOptions{Resolver: resolver, Remote: true})
 }
 
 // sharedDir is the deepest directory holding both a and b, absolute paths,
@@ -676,35 +744,6 @@ func sharedDir(a, b string) string {
 
 		a = parent
 	}
-}
-
-// bundle inlines the images of a drawing that selected picks, through a
-// resolver for this one drawing with the limits d2's own bundler applies.
-func bundle(ctx context.Context, svg []byte, options imageasset.Options, selected imgbundler.BundleOptions) ([]byte, error) {
-	const maxImageSize int64 = 32 << 20
-
-	options.Limits = imageasset.Limits{
-		MaxFetchedBytes:           maxImageSize,
-		MaxEncodedBytes:           maxImageSize,
-		MaxDecompressedBytes:      maxImageSize,
-		MaxSVGBytes:               maxImageSize,
-		MaxDecodedWidth:           32768,
-		MaxDecodedHeight:          32768,
-		MaxDecodedPixels:          64 << 20,
-		MaxAssets:                 4096,
-		MaxCumulativeEncodedBytes: 512 << 20,
-		MaxCumulativeDecodedBytes: 512 << 20,
-	}
-
-	resolver, err := imageasset.New(options)
-	if err != nil {
-		return nil, err
-	}
-	defer resolver.CloseIdleConnections()
-
-	selected.Resolver = resolver
-
-	return imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg, selected)
 }
 
 // unsafeLinkMessage is d2's compile error for a link to a javascript:,

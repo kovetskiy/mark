@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -615,11 +616,9 @@ func TestRenderPNGChecksumFollowsTheFetchedImage(t *testing.T) {
 	assert.NotEqual(t, first.Checksum, second.Checksum)
 }
 
-// TestRenderChecksTheDrawingAfterFetching: what a server answers for a
-// fetched image must not reach the drawing as markup, for either output:
-// either d2's bundler leaves it out, or the check after fetching refuses the
-// drawing.
-func TestRenderChecksTheDrawingAfterFetching(t *testing.T) {
+// TestRenderKeepsAServersHeaderOutOfTheDrawing: what a server answers for a
+// fetched image does not reach the drawing as markup.
+func TestRenderKeepsAServersHeaderOutOfTheDrawing(t *testing.T) {
 	picture := greenPNG(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", `image/png" onload="document.title='ran'`)
@@ -627,22 +626,51 @@ func TestRenderChecksTheDrawingAfterFetching(t *testing.T) {
 	}))
 	defer server.Close()
 
-	diagram := []byte("a: {shape: image; icon: " + server.URL + "/image.png}\n")
+	drawn, err := Render(context.Background(), "remote", []byte("a: {shape: image; icon: "+server.URL+"/image.png}\n"),
+		Options{Output: imageformat.SVG, Scale: 1.0, BundleRemote: true})
+	require.NoError(t, err)
+	assert.Contains(t, string(drawn.FileBytes), "data:image/png;base64,")
+	assert.NotContains(t, string(drawn.FileBytes), "onload")
+}
+
+// TestRenderChecksTheDrawingAfterFetching: whatever d2's bundler writes into
+// the drawing is held to the check the drawing was, for either output.
+func TestRenderChecksTheDrawingAfterFetching(t *testing.T) {
+	bundle := bundleRemoteImages
+	t.Cleanup(func() { bundleRemoteImages = bundle })
+	bundleRemoteImages = func(_ context.Context, svg []byte) ([]byte, error) {
+		return image.ReplaceAll(svg, []byte(`<image href="javascript:alert(1)"`)), nil
+	}
+
+	diagram := []byte("a: {shape: image; icon: https://example.com/image.png}\n")
 
 	for _, output := range []imageformat.Format{imageformat.PNG, imageformat.SVG} {
-		drawn, err := Render(context.Background(), "remote", diagram,
+		_, err := Render(context.Background(), "remote", diagram,
 			Options{Output: output, Browser: browser, Scale: 1.0, BundleRemote: true})
-		if err != nil {
-			require.ErrorIs(t, err, ErrUnsafeDiagram, output)
-			continue
-		}
-
-		// A PNG carries no markup to look for.
-		if output == imageformat.SVG {
-			assert.Contains(t, string(drawn.FileBytes), "data:image/png;base64,")
-			assert.NotContains(t, string(drawn.FileBytes), "onload")
-		}
+		require.ErrorIs(t, err, ErrUnsafeDiagram, output)
 	}
+}
+
+// TestRenderSVGReportsTheSizeTheDiagramScalesItselfTo: a diagram's own
+// d2-config scale is drawn into the SVG, and the size given the page follows
+// it.
+func TestRenderSVGReportsTheSizeTheDiagramScalesItselfTo(t *testing.T) {
+	plain, err := Render(context.Background(), "plain", []byte("a -> b\n"), Options{Output: imageformat.SVG, Scale: 1.0})
+	require.NoError(t, err)
+
+	scaled, err := Render(context.Background(), "scaled", []byte("vars: {d2-config: {scale: 3}}\na -> b\n"),
+		Options{Output: imageformat.SVG, Scale: 1.0})
+	require.NoError(t, err)
+
+	plainWidth, err := strconv.Atoi(plain.Width)
+	require.NoError(t, err)
+	scaledWidth, err := strconv.Atoi(scaled.Width)
+	require.NoError(t, err)
+	assert.InDelta(t, 3*plainWidth, scaledWidth, 1)
+
+	svgWidth := regexp.MustCompile(`^<\?xml[^>]*>\s*<svg[^>]* width="(\d+)"`).FindSubmatch(scaled.FileBytes)
+	require.NotNil(t, svgWidth, "the SVG gives its own width")
+	assert.Equal(t, scaled.Width, string(svgWidth[1]))
 }
 
 // TestRenderSVGReadsOnlyTheFilesItNamed: what a server answers for a remote
