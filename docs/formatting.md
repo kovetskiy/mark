@@ -467,7 +467,10 @@ Because the file carries what it points at, what it may point at is limited:
   running in, the same boundary an attachment is held to, which
   [`--attachment-root`](attachments.md#where-an-attachment-may-come-from)
   narrows. One elsewhere is refused, so a diagram naming `/etc/id_rsa` cannot
-  publish it.
+  publish it. On disk the image is read from beneath that directory, so a
+  symlink leading out of it is refused at the read too. A symlink whose
+  target is written as an absolute path is refused even when it leads to a
+  file inside: make it relative, `ln -s ../shared/logo.png`, to keep it.
 * A **URL** is not fetched unless `--d2-bundle-remote` says so. The request is
   made by the document rather than by you, to any address it names -- a loopback
   or cloud metadata one included -- and the answer is published inside the
