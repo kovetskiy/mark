@@ -492,7 +492,11 @@ type RenderingConfig struct {
 	ImageAlign string
 	// ImageMaxWidth caps the width, in pixels, that attached images and
 	// rendered diagrams are displayed at; 0 is no limit.
-	ImageMaxWidth    int
+	ImageMaxWidth int
+	// ImageFit gives attached images and rendered diagrams no display width,
+	// so that each is shown at its own size and shrunk to fit a narrower
+	// column. It cannot be set beside ImageMaxWidth, which needs a width.
+	ImageFit         bool
 	AttachReferenced bool
 	// AttachmentRoot is how far the files a document names may reach, with
 	// symlinks followed: its Attachment: headers, images, files links point
@@ -756,6 +760,10 @@ func (r RenderingConfig) validate() error {
 			"invalid ImageMaxWidth %d: expected a width in pixels, or 0 for no limit",
 			r.ImageMaxWidth,
 		)
+	}
+
+	if r.ImageFit && r.ImageMaxWidth > 0 {
+		return errors.New("ImageFit cannot be set beside ImageMaxWidth: a cap needs a display width, and ImageFit publishes none")
 	}
 
 	return nil
@@ -3503,6 +3511,7 @@ func (c RenderingConfig) markdownOptions(res *resources) markdown.Options {
 		Mermaid:          res.mermaid,
 		ImageAlign:       imageAlign,
 		ImageMaxWidth:    c.ImageMaxWidth,
+		ImageFit:         c.ImageFit,
 		MermaidScale:     c.MermaidScale,
 		MermaidOutput:    c.MermaidOutput,
 		MermaidBundle:    c.MermaidBundle,

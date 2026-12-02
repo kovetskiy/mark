@@ -380,6 +380,19 @@ func TestImageMaxWidthRefusesANegativeWidth(t *testing.T) {
 	assert.Contains(t, err.Error(), "--image-max-width")
 }
 
+// A cap needs a display width, and --image-fit publishes none.
+func TestImageFitRefusesAMaxWidth(t *testing.T) {
+	cmd := &cli.Command{Flags: publishFlags(newConfigFile(new(string)))}
+	_, err := checkPublishFlags(mustParseArgs(t, cmd, "mark", "--image-fit", "--image-max-width", "900"))
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--image-fit")
+	assert.Contains(t, err.Error(), "--image-max-width")
+
+	_, err = checkPublishFlags(mustParseArgs(t, cmd, "mark", "--image-fit"))
+	require.NoError(t, err)
+}
+
 func TestExportImageMaxWidthRefusesANegativeWidth(t *testing.T) {
 	cmd := &cli.Command{Flags: exportFlags(newConfigFile(new(string)))}
 	_, err := CheckExportFlags(mustParseArgs(t, cmd, "mark", "--page-id", "1", "--image-max-width", "-5"))

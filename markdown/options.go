@@ -57,6 +57,10 @@ type Options struct {
 	// ImageMaxWidth caps the width, in pixels, that attached images and
 	// rendered diagrams are displayed at; 0 is no limit.
 	ImageMaxWidth int
+	// ImageFit gives attached images and rendered diagrams no display width,
+	// so that each is shown at its own size and shrunk to fit a narrower
+	// column; an image its author sized keeps that size.
+	ImageFit bool
 
 	// AttachReferenced uploads a file a link points at, rather than leaving the
 	// link pointing at a path that means nothing once the page is published.
@@ -113,6 +117,7 @@ func (o Options) diagramConfig() crenderer.DiagramConfig {
 		Features:       o.Features,
 		ImageAlign:     o.ImageAlign,
 		ImageMaxWidth:  o.ImageMaxWidth,
+		ImageFit:       o.ImageFit,
 		MermaidOutput:  o.MermaidOutput,
 		MermaidScale:   o.MermaidScale,
 		MermaidBundle:  o.MermaidBundle,
