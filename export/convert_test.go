@@ -625,3 +625,12 @@ func TestConvertLeavesTheWidthTheCapSet(t *testing.T) {
 		})
 	}
 }
+
+// An image published with --image-fit has no display width, so it is written
+// without one, and publishing it back with --image-fit leaves it unsized again.
+func TestConvertWritesAFittedImageWithoutAWidth(t *testing.T) {
+	doc, err := Convert(`<p><ac:image ac:align="center" ac:original-width="3232" ac:original-height="1820"><ri:attachment ri:filename="s.png"/></ac:image></p>`, Options{})
+	require.NoError(t, err)
+	assert.Contains(t, doc.Markdown, "![](s.png)")
+	assert.NotContains(t, doc.Markdown, "width")
+}

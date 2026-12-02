@@ -477,6 +477,7 @@ func (c *ConfluenceExtension) imageRenderer() html.Extension {
 	r := crenderer.NewConfluenceImageRenderer(c.Stdlib, c, c.Path, c.Options.ImageAlign).(*crenderer.ConfluenceImageRenderer)
 	r.Root = c.Options.Root
 	r.ImageMaxWidth = c.Options.ImageMaxWidth
+	r.ImageFit = c.Options.ImageFit
 
 	return r
 }
