@@ -474,6 +474,11 @@ func publishFlags(config *configFile) []cli.Flag {
 			Usage:   "display attached images and rendered diagrams at most this many pixels wide; the attachment keeps its full resolution. An image sized in pixels, with an img width attribute or a height, keeps its size. 0 is no limit.",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_IMAGE_MAX_WIDTH"), config.value("image-max-width")),
 		},
+		&cli.BoolFlag{
+			Name:    "image-fit",
+			Usage:   "publish attached images and rendered diagrams without a display width, so that Confluence shows each at its own size and shrinks it to fit a narrower column, such as a layout's sidebar, rather than letting it overflow. An image sized with an img width or height attribute keeps its size. Cannot be combined with --image-max-width.",
+			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_IMAGE_FIT"), config.value("image-fit")),
+		},
 		&cli.StringFlag{
 			Name:      "page-header",
 			Value:     "",
@@ -800,6 +805,10 @@ func checkPublishFlags(context context.Context, command *cli.Command) (context.C
 			"invalid value for --image-max-width: %d (expected 0 for no limit, or a width in pixels)",
 			command.Int("image-max-width"),
 		)
+	}
+
+	if command.Bool("image-fit") && command.Int("image-max-width") > 0 {
+		return context, errors.New("--image-fit cannot be combined with --image-max-width: a cap needs a display width, and --image-fit publishes none")
 	}
 
 	outputs, err := imageOutputs(command)

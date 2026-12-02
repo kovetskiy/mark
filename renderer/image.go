@@ -78,6 +78,18 @@ func calculateDisplayWidth(originalWidth string, layout string) string {
 	return originalWidth
 }
 
+// fitWidth returns width, or no width when fit is set: Confluence then shows
+// the image at its own size and shrinks it to fit a narrower column, which it
+// does not do for an image given a width. The layout is worked out from it
+// too, since a breakout layout would widen an image no width bounds.
+func fitWidth(width string, fit bool) string {
+	if fit {
+		return ""
+	}
+
+	return width
+}
+
 // capWidth returns width, or limit when width is a pixel count above it. A
 // limit of 0 or less, or a width that is not a pixel count, leaves width as it
 // is.
@@ -158,6 +170,10 @@ type ConfluenceImageRenderer struct {
 	// ImageMaxWidth caps the width, in pixels, an attached image without a
 	// width attribute of its own is displayed at; 0 is no limit.
 	ImageMaxWidth int
+	// ImageFit gives an attached image its author did not size no display
+	// width, so that it is shown at its own size and shrunk to fit a narrower
+	// column.
+	ImageFit bool
 
 	// Root is where a local image is read from; the zero Root is the disk.
 	Root attachment.Root
@@ -261,8 +277,9 @@ func (r *ConfluenceImageRenderer) renderImage(writer util.BufWriter, source []by
 		originalWidth, originalHeight := sizeToCap(attached, r.ImageMaxWidth)
 		effectiveWidth := r.cappedWidth(explicitWidth, explicitHeight, originalWidth)
 		effectiveAlign := calculateAlign(align, effectiveWidth)
-		effectiveLayout := calculateLayout(effectiveAlign, effectiveWidth)
-		displayWidth := calculateDisplayWidth(effectiveWidth, effectiveLayout)
+		fit := r.ImageFit && explicitWidth == "" && explicitHeight == ""
+		effectiveLayout := calculateLayout(effectiveAlign, fitWidth(effectiveWidth, fit))
+		displayWidth := fitWidth(calculateDisplayWidth(effectiveWidth, effectiveLayout), fit)
 
 		err = r.Stdlib.Templates.ExecuteTemplate(
 			writer,

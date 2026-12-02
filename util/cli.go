@@ -403,6 +403,7 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 				Features:         EnabledFeatures(cmd),
 				ImageAlign:       cmd.String("image-align"),
 				ImageMaxWidth:    cmd.Int("image-max-width"),
+				ImageFit:         cmd.Bool("image-fit"),
 				AttachReferenced: cmd.Bool("attach-referenced"),
 				AttachmentRoot:   attachment.Boundary(cmd.String("attachment-root")),
 				IncludePath:      cmd.String("include-path"),
