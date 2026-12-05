@@ -34,6 +34,7 @@ import (
 	"github.com/d2lang/d2/d2ast"
 	"github.com/d2lang/d2/d2graph"
 	"github.com/d2lang/d2/d2layouts/d2dagrelayout"
+	"github.com/d2lang/d2/d2layouts/d2talalayout"
 	"github.com/d2lang/d2/d2lib"
 	"github.com/d2lang/d2/d2parser"
 	"github.com/d2lang/d2/d2renderers/d2svg"
@@ -57,6 +58,38 @@ var renderTimeout = 120 * time.Second
 // was laid out, with this much added on every side.
 const diagramPad = 5
 
+// layoutFromEnv is the layout engine D2_LAYOUT names, or nil when it is unset.
+// As d2's own command line does, a name given here is used for every diagram
+// and overrides the one its vars.d2-config.layout-engine gives; unset, each
+// diagram's own choice stands, and dagre is the default.
+func layoutFromEnv() *string {
+	engine := os.Getenv("D2_LAYOUT")
+	if engine == "" {
+		return nil
+	}
+	return &engine
+}
+
+// layoutResolver gives the engine a diagram names. TALA is the one engine
+// besides dagre that is built in here; any other name keeps the dagre layout
+// it has always had, rather than refusing diagrams that name an engine not
+// built in.
+func layoutResolver(engine string) (d2graph.LayoutGraph, error) {
+	if strings.EqualFold(engine, "tala") {
+		return d2talalayout.DefaultLayout, nil
+	}
+	return d2dagrelayout.DefaultLayout, nil
+}
+
+// routerResolver gives TALA its own edge router, as d2 does; the other engines
+// keep the default.
+func routerResolver(engine string) (d2graph.RouteEdges, error) {
+	if strings.EqualFold(engine, "tala") {
+		return d2talalayout.RouteEdges, nil
+	}
+	return nil, nil
+}
+
 // renderSVG compiles a diagram and draws it, which is where both outputs start:
 // the PNG is a screenshot of this, and the SVG is this.
 //
@@ -72,15 +105,14 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS) (out []
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	layoutResolver := func(engine string) (d2graph.LayoutGraph, error) {
-		return d2dagrelayout.DefaultLayout, nil
-	}
 	renderOpts := &d2svg.RenderOpts{
 		Pad:     go2.Pointer(int64(diagramPad)),
 		ThemeID: &d2themescatalog.GrapeSoda.ID,
 	}
 	compileOpts := &d2lib.CompileOptions{
 		LayoutResolver: layoutResolver,
+		RouterResolver: routerResolver,
+		Layout:         layoutFromEnv(),
 		Ruler:          ruler,
 		FS:             imports,
 	}
@@ -233,6 +265,12 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 	// there is one the drawing that carries it is part of what identifies the
 	// PNG too. So is every local image inlined from the document's fs.FS.
 	identity := []io.Reader{bytes.NewReader(d2Diagram), bytes.NewReader(scaleAsBytes), bytes.NewReader(imports.read), bytes.NewReader(images)}
+	// D2_LAYOUT can change the engine without the source changing, so when it is
+	// set the engine it names is part of what identifies the PNG. Unset, the
+	// checksum is what it was.
+	if layout := layoutFromEnv(); layout != nil {
+		identity = append(identity, strings.NewReader("layout:"+*layout))
+	}
 	if remote {
 		identity = append(identity, bytes.NewReader(out))
 	}
