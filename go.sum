@@ -18,10 +18,10 @@ github.com/chromedp/chromedp v0.24.3 h1:smQ7CE5N8XWZoj7YqRsZ+5fl0NoEImcwOuPi5Y5V
 github.com/chromedp/chromedp v0.24.3/go.mod h1:o9EBg6rB57R25JMXR6QMIHdik4D2hiMXM0bZae58RIk=
 github.com/creack/pty v1.1.18 h1:n56/Zwd5o6whRC5PMGretI4IdRLlmBXYNjScPaBgsbY=
 github.com/creack/pty v1.1.18/go.mod h1:MOBLtS5ELjhRRrroQr9kyvTxUAFNvYEK993ew/Vr4O4=
-github.com/d2lang/brotli v0.1.0 h1:mBCR+Zv//tttabboXRRPhmbUADayVLH/ZBK2yOqqlmY=
-github.com/d2lang/brotli v0.1.0/go.mod h1:sD8PChep19LfG0tr6T/sLCQ4BOhJSctb1tk/e2YAhGU=
-github.com/d2lang/d2 v0.10.0 h1:rEYlzI6SlwQwCYN2yDCLIEHV11ZyBnP/GXFfUwbkn8Q=
-github.com/d2lang/d2 v0.10.0/go.mod h1:lo37kIYsTNFeq1Mj1FCqNZTkPnz4d047asX/5VK/2jw=
+github.com/d2lang/brotli v0.2.0 h1:OnqJyBP/z7lrOsHg9cp7M6/2Dwr2m6DLo6/5smuuRrY=
+github.com/d2lang/brotli v0.2.0/go.mod h1:evljByj+pLxzJAuJY/WPxZyMTsTBYlf/Ko4OJDyCvcI=
+github.com/d2lang/d2 v0.10.1 h1:VEiYUp7vSmvaZH8diDc8stiPtUxNfghLabS3U3B96qI=
+github.com/d2lang/d2 v0.10.1/go.mod h1:X50GgFZ26FCEfgyn/TZcDdrGb5YfXdtkDAkR8tu3x4g=
 github.com/d2lang/dagro v0.4.1 h1:mQNarUHn+YpL8x6l81ni5cpySy1oT5R84kRFhvUR/JU=
 github.com/d2lang/dagro v0.4.1/go.mod h1:MPJvYGJla9b0ly0AZYUycLu/CP3z0dq8spR5Nl12OMM=
 github.com/d2lang/elk-go v0.3.2 h1:d1f4DQ1eFxJUS4Br6e3wY1oT4gSrWOs5VfzNE/wKBIU=
