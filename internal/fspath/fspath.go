@@ -134,6 +134,41 @@ func Within(root, path string) (string, bool) {
 	return rel, true
 }
 
+// WithinSame is Within, and failing that path relative to the directory on
+// the way up from it that is the same file as root. On a file system that
+// ignores case "Docs" and "docs" are one directory, which resolving keeps
+// spelt as given, and only the identity sees that. Both are expected
+// resolved, so every part of path that exists is a real directory and none
+// is reached through a link.
+func WithinSame(root, path string) (string, bool) {
+	if rel, ok := Within(root, path); ok {
+		return rel, true
+	}
+
+	rootInfo, err := os.Stat(root)
+	if err != nil || !rootInfo.IsDir() {
+		return "", false
+	}
+
+	dir, err := filepath.Abs(path)
+	if err != nil {
+		return "", false
+	}
+
+	for {
+		if info, err := os.Lstat(dir); err == nil && os.SameFile(rootInfo, info) {
+			return Within(dir, path)
+		}
+
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+
+		dir = parent
+	}
+}
+
 // Under is Within, and failing that Within with symlinks resolved as deep as
 // each path exists, so that a root reached through one (every path under
 // macOS's /tmp) still contains what its target does. A path under root as

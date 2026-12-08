@@ -14,7 +14,7 @@ import (
 	"github.com/kovetskiy/mark/v17/imageformat"
 )
 
-// realTempDir is t.TempDir with its symlinks resolved, as boundaryDir
+// realTempDir is t.TempDir with its symlinks resolved, as boundaryDirs
 // resolves the directories it compares.
 func realTempDir(t *testing.T) string {
 	t.Helper()
@@ -25,9 +25,9 @@ func realTempDir(t *testing.T) string {
 	return dir
 }
 
-// TestBoundaryDirIsTheBoundaryOnDisk: a drawing's images are read from beneath
-// the directory references held them to.
-func TestBoundaryDirIsTheBoundaryOnDisk(t *testing.T) {
+// TestBoundaryDirsAreTheBoundaryOnDisk: a drawing's images are read from
+// beneath the directories references held them to.
+func TestBoundaryDirsAreTheBoundaryOnDisk(t *testing.T) {
 	base := realTempDir(t)
 	project := filepath.Join(base, "project")
 	docs := filepath.Join(project, "docs")
@@ -39,47 +39,34 @@ func TestBoundaryDirIsTheBoundaryOnDisk(t *testing.T) {
 		cwd      string
 		dir      string
 		boundary attachment.Boundary
-		want     string
+		want     []string
 	}{
 		"the document's directory": {
-			cwd: project, dir: docs, boundary: attachment.BoundaryDocument, want: docs,
+			cwd: project, dir: docs, boundary: attachment.BoundaryDocument, want: []string{docs},
 		},
 		"the working directory, holding the document": {
-			cwd: project, dir: docs, want: project,
-		},
-		"the document's directory, holding the working directory": {
-			cwd: docs, dir: project, want: project,
+			cwd: project, dir: docs, want: []string{docs, project},
 		},
 		"the two apart": {
-			cwd: elsewhere, dir: docs, want: base,
+			cwd: elsewhere, dir: docs, want: []string{docs, elsewhere},
 		},
 		"a directory named inside the default": {
-			cwd: project, dir: docs, boundary: attachment.Boundary(docs), want: docs,
+			cwd: project, dir: docs, boundary: attachment.Boundary(docs), want: []string{docs},
 		},
 		"a directory named around the default": {
-			cwd: project, dir: docs, boundary: attachment.Boundary(base), want: project,
+			cwd: project, dir: docs, boundary: attachment.Boundary(base), want: []string{docs, project},
+		},
+		"a directory named around one of two apart": {
+			cwd: elsewhere, dir: docs, boundary: attachment.Boundary(project), want: []string{docs},
+		},
+		"a directory named apart from both": {
+			cwd: project, dir: docs, boundary: attachment.Boundary(elsewhere), want: nil,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(c.cwd)
-
-			got, err := boundaryDir(c.boundary, c.dir)
-			require.NoError(t, err)
-			assert.Equal(t, c.want, got)
+			assert.Equal(t, c.want, boundaryDirs(c.boundary, c.dir))
 		})
-	}
-}
-
-func TestSharedDir(t *testing.T) {
-	for _, c := range []struct{ a, b, want string }{
-		{"/a/b", "/a/b", "/a/b"},
-		{"/a/b", "/a/b/c", "/a/b"},
-		{"/a/b/c", "/a/b", "/a/b"},
-		{"/a/b/c", "/a/d", "/a"},
-		{"/a/bc", "/a/b", "/a"},
-		{"/a", "/b", "/"},
-	} {
-		assert.Equal(t, c.want, sharedDir(c.a, c.b), "%s and %s", c.a, c.b)
 	}
 }
 
@@ -101,6 +88,83 @@ func TestLocalImagesAreHeldToTheBoundary(t *testing.T) {
 		_, err := read(name)
 		require.ErrorIs(t, err, attachment.ErrOutsideProject, name)
 	}
+}
+
+// TestLocalImagesAreHeldToEachBoundaryDirectory: with the document's
+// directory and the working directory apart, a read is held to the one that
+// holds the image, not to the directory above both.
+func TestLocalImagesAreHeldToEachBoundaryDirectory(t *testing.T) {
+	base := realTempDir(t)
+	docs := filepath.Join(base, "docs")
+	work := filepath.Join(base, "work")
+	require.NoError(t, os.MkdirAll(docs, 0o700))
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(base, "secret.png"), onePixelPNG(t), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "icon.png"), onePixelPNG(t), 0o600))
+	require.NoError(t, os.Symlink(filepath.Join("..", "secret.png"), filepath.Join(docs, "link.png")))
+	t.Chdir(work)
+
+	read, done, err := localImages(document{path: filepath.Join(docs, "doc.md")})
+	require.NoError(t, err)
+	defer done()
+
+	for _, name := range []string{"../secret.png", "link.png", filepath.Join(base, "secret.png")} {
+		_, err := read(name)
+		require.ErrorIs(t, err, attachment.ErrOutsideProject, name)
+	}
+
+	content, err := read(filepath.Join("..", "work", "icon.png"))
+	require.NoError(t, err)
+	assert.Equal(t, onePixelPNG(t), content)
+}
+
+// TestDiskImagesHoldALinkSwappedInAfterTheCheck: a link that leads out of
+// every directory of the boundary by the time it is read is refused by the
+// root it is read through, though it was resolved inside one.
+func TestDiskImagesHoldALinkSwappedInAfterTheCheck(t *testing.T) {
+	base := realTempDir(t)
+	docs := filepath.Join(base, "docs")
+	work := filepath.Join(base, "work")
+	require.NoError(t, os.MkdirAll(docs, 0o700))
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(base, "secret.png"), onePixelPNG(t), 0o600))
+	require.NoError(t, os.Symlink(filepath.Join("..", "secret.png"), filepath.Join(docs, "icon.png")))
+	t.Chdir(work)
+
+	images := newDiskImages(boundaryDirs("", docs))
+	defer images.close()
+
+	// As references resolved it, before the link was there.
+	_, err := images.read(filepath.Join(docs, "icon.png"))
+	require.ErrorIs(t, err, attachment.ErrOutsideProject)
+	assert.Contains(t, err.Error(), "now leads outside")
+}
+
+// TestDiskImagesWithNoDirectoryToReadFrom: an attachment root apart from
+// both the document's directory and the working directory leaves nothing to
+// read from, and says so.
+func TestDiskImagesWithNoDirectoryToReadFrom(t *testing.T) {
+	_, err := newDiskImages(nil).read(filepath.Join(realTempDir(t), "icon.png"))
+	require.ErrorIs(t, err, attachment.ErrOutsideProject)
+	assert.Contains(t, err.Error(), "holds neither")
+}
+
+// TestLocalImagesOpenOnlyTheDirectoryThatHoldsTheImage: a directory of the
+// boundary that cannot be opened fails only the images under it.
+func TestLocalImagesOpenOnlyTheDirectoryThatHoldsTheImage(t *testing.T) {
+	base := realTempDir(t)
+	work := filepath.Join(base, "work")
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "icon.png"), onePixelPNG(t), 0o600))
+	t.Chdir(work)
+
+	read, done, err := localImages(document{path: filepath.Join(base, "missing", "doc.md")})
+	require.NoError(t, err)
+	defer done()
+
+	content, err := read(filepath.Join(work, "icon.png"))
+	require.NoError(t, err)
+	assert.Equal(t, onePixelPNG(t), content)
 }
 
 // renderLinked renders a diagram whose icon is ./icon.png beside document,
