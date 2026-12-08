@@ -339,39 +339,168 @@ func (b Boundary) checkAttachmentPath(base, name string) error {
 // document's author chooses what it names, and a root above the working
 // directory must not let it name more.
 func (b Boundary) checkPath(base, resolved, named string) error {
+	// Reported as the resolved absolute path: "docs/../../id_rsa" cleans down
+	// to "../id_rsa", which says less about where the file actually is than the
+	// reader needs in order to judge it.
+	path := fspath.ResolveAbsolute(resolved)
+	if _, _, ok := fspath.WithinAny(b.dirs(base), path); ok {
+		return nil
+	}
+
+	return b.refuse(base, resolved, named, path)
+}
+
+// refuse is checkPath's refusal of named, which resolves to path, in the
+// words of the rule it broke: the default boundary, or b.
+func (b Boundary) refuse(base, resolved, named, path string) error {
 	roots := []string{base}
 	if cwd, err := os.Getwd(); err == nil {
 		roots = append(roots, cwd)
 	}
 
-	// Reported as the resolved absolute path: "docs/../../id_rsa" cleans down
-	// to "../id_rsa", which says less about where the file actually is than the
-	// reader needs in order to judge it.
-	if path, ok := within(roots, resolved); !ok {
+	if _, ok := within(roots, resolved); !ok || b == "" {
 		return b.outsideDefault(base, named, path)
 	}
 
-	if b == "" {
-		return nil
-	}
-
-	// One directory alone has no working directory beside it to catch a
-	// relative base resolved apart from an absolute name.
 	dir := base
 	if b != BoundaryDocument {
 		dir = string(b)
 	}
 
-	dir, path, ok, err := withinDir(dir, resolved)
+	return b.outside(fspath.ResolveAbsolute(dir), named, path)
+}
+
+// dirs are the directories on disk a file a document in base names may be
+// in under b, resolved as checkPath resolves the file: base under
+// BoundaryDocument; by default base and the working directory; and under a
+// boundary naming a directory, of each of those the deeper of it and that
+// directory where one is inside the other, since a file has to be inside
+// both. One inside another is left out, so at most one holds a file.
+//
+// One directory alone has no working directory beside it to catch a relative
+// base resolved apart from an absolute name, so base is made absolute before
+// it is resolved, as the file is.
+func (b Boundary) dirs(base string) []string {
+	dir := fspath.ResolveAbsolute(base)
+	if b == BoundaryDocument {
+		return []string{dir}
+	}
+
+	dirs := []string{dir}
+	if cwd, err := os.Getwd(); err == nil {
+		dirs = append(dirs, fspath.ResolveDeepest(cwd))
+	}
+
+	if b.NamesDirectory() {
+		named := fspath.ResolveAbsolute(string(b))
+
+		var narrowed []string
+
+		for _, d := range dirs {
+			if deeper, ok := deeperOf(named, d); ok {
+				narrowed = append(narrowed, deeper)
+			}
+		}
+
+		dirs = narrowed
+	}
+
+	return outermost(dirs)
+}
+
+// deeperOf is whichever of a and b is inside the other, and false when
+// neither is.
+func deeperOf(a, b string) (string, bool) {
+	if _, ok := fspath.WithinSame(a, b); ok {
+		return b, true
+	}
+
+	if _, ok := fspath.WithinSame(b, a); ok {
+		return a, true
+	}
+
+	return "", false
+}
+
+// outermost is dirs without any that is inside another of them, the first of
+// two that are the same directory kept.
+func outermost(dirs []string) []string {
+	var kept []string
+
+	for i, d := range dirs {
+		inside := false
+
+		for j, other := range dirs {
+			if j == i {
+				continue
+			}
+
+			if _, ok := fspath.Within(other, d); ok {
+				_, same := fspath.Within(d, other)
+				inside = !same || j < i
+			}
+
+			if inside {
+				break
+			}
+		}
+
+		if !inside {
+			kept = append(kept, d)
+		}
+	}
+
+	return kept
+}
+
+// openWithin opens path through an os.Root at whichever of dirs holds it,
+// resolved as checkPath resolves it, so that a symbolic link swapped in after
+// the check is refused rather than followed out of that directory: a link
+// inside it is followed as an open follows it, and one leading out is
+// ErrOutsideProject.
+func openWithin(dirs []string, path string) (*os.File, error) {
+	return openResolved(dirs, path, fspath.ResolveAbsolute(path))
+}
+
+// openResolved is openWithin for path already resolved, which a link swapped
+// in since may have made out of date.
+func openResolved(dirs []string, path, resolved string) (*os.File, error) {
+	i, rel, ok := fspath.WithinAny(dirs, resolved)
+	if !ok {
+		where := "no directory it may be read from"
+		if len(dirs) > 0 {
+			where = strings.Join(dirs, " and ")
+		}
+
+		return nil, fmt.Errorf("%w: %q resolves to %s, which is outside %s", ErrOutsideProject, path, resolved, where)
+	}
+
+	root, err := os.OpenRoot(dirs[i])
 	if err != nil {
-		return fmt.Errorf("unable to hold %q to the attachment root: %w", named, err)
+		return nil, err
+	}
+	defer root.Close()
+
+	file, err := root.Open(rel)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Resolved again: a link swapped in since leads elsewhere now.
+		if _, ok := fspath.WithinSame(dirs[i], fspath.ResolveDeepest(resolved)); !ok {
+			return nil, fmt.Errorf("%w: %q now leads outside %s: %w", ErrOutsideProject, path, dirs[i], err)
+		}
 	}
 
-	if ok {
-		return nil
-	}
+	return file, err
+}
 
-	return b.outside(dir, named, path)
+// readWithin is openWithin, read to the end.
+func readWithin(dirs []string, path string) ([]byte, error) {
+	file, err := openWithin(dirs, path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	return io.ReadAll(file)
 }
 
 // outsideDefault is the refusal of named, which resolves to path, as outside
@@ -483,6 +612,25 @@ func rootOf(opener Opener) Root {
 	return Root{}
 }
 
+// openAttachment opens path, an attachment of a document in base that
+// checkAttachment has allowed: for a Root on the local disk through the
+// directory of its boundary that holds it, and otherwise as opener opens it.
+func openAttachment(opener Opener, root Root, base, path string) (io.ReadCloser, error) {
+	switch opener.(type) {
+	case Root, *Root:
+		if root.fsys == nil {
+			file, err := openWithin(root.boundary.dirs(base), path)
+			if err != nil {
+				return nil, err
+			}
+
+			return file, nil
+		}
+	}
+
+	return opener.Open(path)
+}
+
 // prepareAttachement opens the file, reads its content and creates an attachement object
 func prepareAttachment(opener Opener, base, name string) (Attachment, error) {
 	attachmentPath := filepath.Join(base, name)
@@ -493,7 +641,7 @@ func prepareAttachment(opener Opener, base, name string) (Attachment, error) {
 		return Attachment{}, err
 	}
 
-	file, err := opener.Open(attachmentPath)
+	file, err := openAttachment(opener, root, base, attachmentPath)
 	if err != nil {
 		return Attachment{}, fmt.Errorf("unable to open file %q: %w", attachmentPath, err)
 	}

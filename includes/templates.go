@@ -260,34 +260,38 @@ func resolveNestedTemplatePath(ctx context.Context, base, from place, path strin
 // the document did not: it is the one place a document is invited to reach that
 // is not its own. A document read from an fs.FS may include what is inside it,
 // and from disk only what --include-path allows.
-func allowedTemplatePath(base place, includePath string, resolved place) error {
+//
+// For a document on disk it returns the directory the file was allowed from,
+// for the read to hold it to the same boundary; for one in an fs.FS, whose
+// Root holds every read itself, it returns "".
+func allowedTemplatePath(base place, includePath string, resolved place) (string, error) {
 	if resolved.inFS() {
 		if err := resolved.root.CheckReadable(".", resolved.name); err != nil {
-			return fmt.Errorf("%w, so it is not this document's to include", err)
+			return "", fmt.Errorf("%w, so it is not this document's to include", err)
 		}
 
-		return nil
+		return "", nil
 	}
 
 	// The working directory is no root of a document in an fs.FS: on disk it
 	// may read --include-path and nothing else, which its Root holds it to.
 	if base.inFS() {
 		if resolved.root.CheckReadable(".", resolved.name) == nil {
-			return nil
+			return "", nil
 		}
 
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"%w: %s is on disk outside --include-path %q, so it is not this document's to include",
 			attachment.ErrOutsideProject, resolved, includePath,
 		)
 	}
 
 	if attachment.CheckReadable(base.name, resolved.name) == nil {
-		return nil
+		return base.name, nil
 	}
 
 	if includePath != "" && attachment.CheckReadable(includePath, resolved.name) == nil {
-		return nil
+		return includePath, nil
 	}
 
 	// Reported in the words of what was asked for. The check is the one
@@ -298,10 +302,22 @@ func allowedTemplatePath(base place, includePath string, resolved place) error {
 		where = fmt.Sprintf("%q, %q", base.name, includePath)
 	}
 
-	return fmt.Errorf(
+	return "", fmt.Errorf(
 		"%w: %s is outside %s and the directory mark is running in, so it is not this document's to include",
 		attachment.ErrOutsideProject, resolved, where,
 	)
+}
+
+// readTemplate reads the file resolved names, which allowedTemplatePath
+// allowed from the directory from: on disk held to the boundary drawn around
+// from, so that a symbolic link swapped in after the check is refused rather
+// than followed out of it, and in an fs.FS as its Root reads it.
+func readTemplate(resolved place, from string) ([]byte, error) {
+	if from == "" {
+		return resolved.root.ReadFile(resolved.name)
+	}
+
+	return attachment.Root{}.ReadReference(from, resolved.name)
 }
 
 // includeFrom is where a document in base reads its includes from: root,
@@ -399,11 +415,12 @@ func loadTemplate(
 	// A directive names a file and the file becomes page content, so
 	// "../../../../etc/hostname" publishes it -- while the same path written as
 	// an image is refused, which is the asymmetry rather than the decision.
-	if err := allowedTemplatePath(base, includePath, resolved); err != nil {
+	from, err := allowedTemplatePath(base, includePath, resolved)
+	if err != nil {
 		return nil, false, err
 	}
 
-	body, err := resolved.root.ReadFile(resolved.name)
+	body, err := readTemplate(resolved, from)
 	if err != nil {
 		return nil, false, fmt.Errorf("unable to read template file %q: %w", path, err)
 	}
