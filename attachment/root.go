@@ -498,7 +498,7 @@ func (r Root) inFSDir(dir, joined string) (string, bool) {
 	return file, r.sameFSDirAbove(dir, file)
 }
 
-// sameFSDirAbove is sameDirAbove inside the fs.FS, for one whose FileInfo
+// sameFSDirAbove is fspath.WithinSame's identity inside the fs.FS, for one whose FileInfo
 // os.SameFile can compare, as os.DirFS's is.
 func (r Root) sameFSDirAbove(dir, file string) bool {
 	dirInfo, err := fs.Stat(r.fsys, dir)

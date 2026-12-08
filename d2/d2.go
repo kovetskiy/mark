@@ -489,77 +489,127 @@ func bundleLocal(doc document, svg []byte) (out, read []byte, err error) {
 }
 
 // localImages reads the local images a drawing names: from the document's
-// fs.FS, or from disk through an os.Root at the document's boundary.
-//
-// references has held each image to that boundary by joining its name to the
-// document's directory and resolving the result, a ".." taken as an open
-// takes it, so on disk the name is resolved the same way and read from
-// beneath the root: a link swapped in after the check is held to the root
-// rather than followed out of it.
+// fs.FS, or from disk through an os.Root at each directory of the document's
+// boundary.
 func localImages(doc document) (read func(name string) ([]byte, error), done func(), err error) {
 	if doc.inFS() {
 		return func(name string) ([]byte, error) { return doc.root.ReadFile(doc.join(name)) }, func() {}, nil
 	}
 
-	rootDir, err := boundaryDir(doc.root.Boundary(), fspath.ResolveAbsolute(filepath.Dir(doc.path)))
-	if err != nil {
-		return nil, nil, err
-	}
+	images := newDiskImages(boundaryDirs(doc.root.Boundary(), fspath.ResolveAbsolute(filepath.Dir(doc.path))))
 
-	root, err := os.OpenRoot(rootDir)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	read = func(name string) ([]byte, error) {
-		path := doc.join(name)
-
-		rel, ok := fspath.Within(rootDir, fspath.ResolveAbsolute(path))
-		if !ok {
-			return nil, fmt.Errorf("%w: it is outside %s", attachment.ErrOutsideProject, rootDir)
-		}
-
-		content, err := root.ReadFile(rel)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			// Resolved again: a link swapped in since leads elsewhere now.
-			if _, ok := fspath.Within(rootDir, fspath.ResolveAbsolute(path)); !ok {
-				return nil, fmt.Errorf("%w: it now leads outside %s: %w", attachment.ErrOutsideProject, rootDir, err)
-			}
-		}
-
-		return content, err
-	}
-
-	return read, func() { _ = root.Close() }, nil
+	// Joined and resolved as references resolved it, so that the file read is
+	// the file checked, a ".." included.
+	return func(name string) ([]byte, error) {
+		return images.read(fspath.ResolveAbsolute(doc.join(name)))
+	}, images.close, nil
 }
 
-// boundaryDir is the directory on disk a document's files are held to, with
-// symlinks resolved, dir being the document's directory resolved the same
-// way: the document's under BoundaryDocument; by default the deepest one
-// holding both it and the working directory, either of which a file may be
-// in; and under a boundary naming a directory, whichever of that and the
-// default is inside the other, since a file has to be inside both.
-func boundaryDir(boundary attachment.Boundary, dir string) (string, error) {
+// diskImages reads images from beneath the directories of a document's
+// boundary, opening each as an os.Root when an image under it is first read.
+type diskImages struct {
+	dirs  []string
+	roots []*os.Root
+}
+
+func newDiskImages(dirs []string) *diskImages {
+	return &diskImages{dirs: dirs, roots: make([]*os.Root, len(dirs))}
+}
+
+// read reads a file references has held to the boundary, path resolved as it
+// resolved it, through the root of a directory that holds it: a link swapped
+// in since is held to that directory rather than followed out of it.
+func (d *diskImages) read(path string) ([]byte, error) {
+	if len(d.dirs) == 0 {
+		return nil, fmt.Errorf("%w: the attachment root holds neither the document's directory nor the working directory",
+			attachment.ErrOutsideProject)
+	}
+
+	var escaped error
+
+	for i, dir := range d.dirs {
+		rel, ok := fspath.WithinSame(dir, path)
+		if !ok {
+			continue
+		}
+
+		if d.roots[i] == nil {
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				return nil, err
+			}
+
+			d.roots[i] = root
+		}
+
+		content, err := d.roots[i].ReadFile(rel)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return content, err
+		}
+
+		if _, ok := fspath.WithinSame(dir, fspath.ResolveDeepest(path)); ok {
+			return nil, err
+		}
+
+		// Another directory of the boundary may hold where it leads now.
+		escaped = fmt.Errorf("%w: it now leads outside %s: %w", attachment.ErrOutsideProject, dir, err)
+	}
+
+	if escaped != nil {
+		return nil, escaped
+	}
+
+	return nil, fmt.Errorf("%w: it is outside %s", attachment.ErrOutsideProject, strings.Join(d.dirs, " and "))
+}
+
+func (d *diskImages) close() {
+	for _, root := range d.roots {
+		if root != nil {
+			_ = root.Close()
+		}
+	}
+}
+
+// boundaryDirs are the directories on disk a document's files are held to,
+// resolved as the boundary check resolves them, dir being the document's
+// directory: the document's under BoundaryDocument; by default it and the
+// working directory, either of which a file may be in; and under a boundary
+// naming a directory, of each of those the deeper of it and that directory
+// where one is inside the other, since a file has to be inside both.
+func boundaryDirs(boundary attachment.Boundary, dir string) []string {
 	if boundary == attachment.BoundaryDocument {
-		return dir, nil
+		return []string{dir}
 	}
 
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
+	dirs := []string{dir}
+	if cwd, err := os.Getwd(); err == nil {
+		dirs = append(dirs, fspath.ResolveDeepest(cwd))
 	}
 
-	shared := sharedDir(dir, fspath.ResolveDeepest(cwd))
 	if !boundary.NamesDirectory() {
-		return shared, nil
+		return dirs
 	}
 
 	named := fspath.ResolveAbsolute(string(boundary))
-	if _, ok := fspath.Within(named, shared); ok {
-		return shared, nil
+
+	var narrowed []string
+
+	for _, d := range dirs {
+		deeper := d
+		if _, ok := fspath.WithinSame(named, d); !ok {
+			if _, ok := fspath.WithinSame(d, named); !ok {
+				continue
+			}
+
+			deeper = named
+		}
+
+		if !slices.Contains(narrowed, deeper) {
+			narrowed = append(narrowed, deeper)
+		}
 	}
 
-	return named, nil
+	return narrowed
 }
 
 // appendRead adds a file read for a diagram to read, named, in the form a
@@ -711,23 +761,6 @@ var bundleRemoteImages = func(ctx context.Context, svg []byte) ([]byte, error) {
 
 	return imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg,
 		imgbundler.BundleOptions{Resolver: resolver, Remote: true})
-}
-
-// sharedDir is the deepest directory holding both a and b, absolute paths,
-// as written.
-func sharedDir(a, b string) string {
-	for {
-		if _, ok := fspath.Within(a, b); ok {
-			return a
-		}
-
-		parent := filepath.Dir(a)
-		if parent == a {
-			return a
-		}
-
-		a = parent
-	}
 }
 
 // unsafeLinkMessage is d2's compile error for a link to a javascript:,
