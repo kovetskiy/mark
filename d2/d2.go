@@ -504,14 +504,15 @@ func localImages(doc document) (read func(name string) ([]byte, error), done fun
 		return func(name string) ([]byte, error) { return doc.root.ReadFile(doc.join(name)) }, func() {}, nil
 	}
 
+	// A relative name is joined to the directory as written, as references
+	// joins it, so that a ".." leaves a linked directory the way the check
+	// saw it leave and not from the link's target.
 	dir, err := filepath.Abs(filepath.Dir(doc.path))
 	if err != nil {
 		return nil, nil, err
 	}
 
-	dir = fspath.ResolveDeepest(dir)
-
-	rootDir, err := boundaryDir(doc.root.Boundary(), dir)
+	rootDir, err := boundaryDir(doc.root.Boundary(), fspath.ResolveDeepest(dir))
 	if err != nil {
 		return nil, nil, err
 	}
