@@ -44,6 +44,17 @@ func ResolveDeepest(path string) string {
 	}
 }
 
+// Reference is the path a document in base reaches by naming reference:
+// reference itself when it is absolute, since that is how it is read, or
+// else reference joined to base.
+func Reference(base, reference string) string {
+	if filepath.IsAbs(reference) {
+		return reference
+	}
+
+	return filepath.Join(base, reference)
+}
+
 // Absolute is path made absolute without cleaning it, as filepath.Abs does:
 // a ".." after a link is taken from the link's target when the path is
 // opened, and ResolveDeepest takes it so only if it is still there.

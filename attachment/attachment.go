@@ -305,12 +305,7 @@ func CheckReadable(base, reference string) error {
 
 // checkReadable is CheckReadable held to b.
 func (b Boundary) checkReadable(base, reference string) error {
-	path := reference
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(base, path)
-	}
-
-	return b.checkPath(base, path, reference)
+	return b.checkPath(base, fspath.Reference(base, reference), reference)
 }
 
 // checkAttachmentPath refuses an attachment that resolves outside b: by

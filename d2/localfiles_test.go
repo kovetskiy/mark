@@ -221,7 +221,7 @@ func TestRenderSVGClimbsOutOfALinkedDirectoryAsTheCheckDid(t *testing.T) {
 		Output: imageformat.SVG, InputPath: filepath.Join(project, "docs", "doc.md"), Scale: 1.0,
 	})
 	require.NoError(t, err)
-	assert.Contains(t, string(got.FileBytes), "data:image/png;base64,"+base64.StdEncoding.EncodeToString(checked))
+	assertInlined(t, got.FileBytes, checked)
 }
 
 // TestRenderSVGReadsWhatTheCheckDidFromALinkedWorkingDirectory: a document
@@ -248,5 +248,11 @@ func TestRenderSVGReadsWhatTheCheckDidFromALinkedWorkingDirectory(t *testing.T) 
 		Output: imageformat.SVG, InputPath: filepath.Join("..", "other", "doc.md"), Scale: 1.0,
 	})
 	require.NoError(t, err)
-	assert.Contains(t, string(got.FileBytes), "data:image/png;base64,"+base64.StdEncoding.EncodeToString(checked))
+	assertInlined(t, got.FileBytes, checked)
+}
+
+// assertInlined requires the drawing to carry image inlined as a PNG.
+func assertInlined(t *testing.T, drawing, image []byte) {
+	t.Helper()
+	assert.Contains(t, string(drawing), "data:image/png;base64,"+base64.StdEncoding.EncodeToString(image))
 }
