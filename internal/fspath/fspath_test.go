@@ -100,3 +100,26 @@ func TestSplitLastDoubleSlash(t *testing.T) {
 		assert.Equal(t, c.last, last, c.path)
 	}
 }
+
+// TestAbsoluteReadsARootedNameOnWindows: "\x" and "D:x" are not absolute on
+// Windows, but neither is below the working directory: CheckWithin and a
+// directory attachment root given that way compare where filepath.Abs says
+// they lead.
+func TestAbsoluteReadsARootedNameOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("a name is rooted without a drive only on Windows")
+	}
+
+	for _, name := range []string{`\shared`, `\shared\x.md`, filepath.VolumeName(t.TempDir()) + "shared"} {
+		want, err := filepath.Abs(name)
+		require.NoError(t, err)
+
+		got, err := Absolute(name)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "Absolute(%q)", name)
+	}
+
+	got, err := Absolute(`docs\x.md`)
+	require.NoError(t, err)
+	assert.True(t, filepath.IsAbs(got), got)
+}

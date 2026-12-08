@@ -430,12 +430,12 @@ const boundarySetting = "Rendering.AttachmentRoot (--attachment-root)"
 // directory's own link and reads as outside the other. It returns dir as it
 // compared it too.
 func withinDir(dir, path string) (resolvedDir, resolved string, ok bool, err error) {
-	absDir, err := absolute(dir)
+	absDir, err := fspath.Absolute(dir)
 	if err != nil {
 		return "", "", false, err
 	}
 
-	absPath, err := absolute(path)
+	absPath, err := fspath.Absolute(path)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -446,29 +446,6 @@ func withinDir(dir, path string) (resolvedDir, resolved string, ok bool, err err
 	return resolvedDir, resolved, withinAny(resolved, []string{resolvedDir}), nil
 }
 
-// absolute is path made absolute without cleaning it, as filepath.Abs does:
-// a ".." after a link is taken from the link's target when the path is
-// opened, and fspath.ResolveDeepest takes it so only if it is still there.
-func absolute(path string) (string, error) {
-	if filepath.IsAbs(path) {
-		return path, nil
-	}
-
-	// On Windows "\x" is on the working directory's drive and "D:x" is
-	// relative to D:'s own directory, so neither goes below the working
-	// directory; filepath.Abs knows where they lead.
-	if filepath.VolumeName(path) != "" || (path != "" && os.IsPathSeparator(path[0])) {
-		return filepath.Abs(path)
-	}
-
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-
-	return cwd + string(filepath.Separator) + path, nil
-}
-
 // within reports whether resolved is inside any of roots, both resolved
 // through their symlinks, and returns resolved as it compared it.
 //
@@ -476,24 +453,14 @@ func absolute(path string) (string, error) {
 // path resolved first is made absolute against the working directory as
 // $PWD spells it, which through a link is outside the resolved roots.
 func within(roots []string, resolved string) (string, bool) {
-	path := resolveAbsolute(resolved)
+	path := fspath.ResolveAbsolute(resolved)
 
 	resolvedRoots := make([]string, 0, len(roots))
 	for _, root := range roots {
-		resolvedRoots = append(resolvedRoots, resolveAbsolute(root))
+		resolvedRoots = append(resolvedRoots, fspath.ResolveAbsolute(root))
 	}
 
 	return path, withinAny(path, resolvedRoots)
-}
-
-// resolveAbsolute is path made absolute and resolved through its symlinks,
-// or resolved as given when the working directory cannot be read.
-func resolveAbsolute(path string) string {
-	if abs, err := absolute(path); err == nil {
-		path = abs
-	}
-
-	return fspath.ResolveDeepest(path)
 }
 
 // withinAny reports whether a path is inside any of the roots. It compares the

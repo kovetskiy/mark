@@ -223,3 +223,30 @@ func TestRenderSVGClimbsOutOfALinkedDirectoryAsTheCheckDid(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(got.FileBytes), "data:image/png;base64,"+base64.StdEncoding.EncodeToString(checked))
 }
+
+// TestRenderSVGReadsWhatTheCheckDidFromALinkedWorkingDirectory: a document
+// named above a working directory reached through a link is read from where
+// the ".." leads from the link's target, as references judged it.
+func TestRenderSVGReadsWhatTheCheckDidFromALinkedWorkingDirectory(t *testing.T) {
+	base := realTempDir(t)
+	work := filepath.Join(base, "real", "work")
+	other := filepath.Join(base, "real", "other")
+	require.NoError(t, os.MkdirAll(work, 0o700))
+	require.NoError(t, os.MkdirAll(other, 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(base, "other"), 0o700))
+	require.NoError(t, os.Symlink(work, filepath.Join(base, "link")))
+
+	checked := onePixelPNG(t)
+	require.NoError(t, os.WriteFile(filepath.Join(other, "icon.png"), checked, 0o600))
+	// What "../other" would be with the ".." taken from the link itself.
+	require.NoError(t, os.WriteFile(filepath.Join(base, "other", "icon.png"), []byte("GIF89a"), 0o600))
+
+	t.Chdir(filepath.Join(base, "link"))
+	t.Setenv("PWD", filepath.Join(base, "link"))
+
+	got, err := Render(context.Background(), "linked", []byte("a: {icon: icon.png}\n"), Options{
+		Output: imageformat.SVG, InputPath: filepath.Join("..", "other", "doc.md"), Scale: 1.0,
+	})
+	require.NoError(t, err)
+	assert.Contains(t, string(got.FileBytes), "data:image/png;base64,"+base64.StdEncoding.EncodeToString(checked))
+}
