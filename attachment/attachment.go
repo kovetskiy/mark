@@ -462,12 +462,10 @@ func within(roots []string, resolved string) (string, bool) {
 // paths as it is given them; resolving one side but not the other is the bug
 // fspath.ResolveDeepest exists to prevent.
 //
-// By name, and failing that by identity, as fspath.WithinSame compares.
+// By name, and failing that by identity, as fspath.WithinAny compares.
 func withinAny(path string, roots []string) bool {
-	return slices.ContainsFunc(roots, func(root string) bool {
-		_, ok := fspath.WithinSame(root, path)
-		return ok
-	})
+	_, _, ok := fspath.WithinAny(roots, path)
+	return ok
 }
 
 // rootOf is the Root opener reads from: itself, or the disk, as the zero Root

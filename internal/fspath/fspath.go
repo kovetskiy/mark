@@ -150,14 +150,14 @@ func WithinSame(root, path string) (string, bool) {
 		return "", false
 	}
 
-	dir, err := filepath.Abs(path)
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", false
 	}
 
-	for {
+	for dir := abs; ; {
 		if info, err := os.Lstat(dir); err == nil && os.SameFile(rootInfo, info) {
-			return Within(dir, path)
+			return Within(dir, abs)
 		}
 
 		parent := filepath.Dir(dir)
@@ -167,6 +167,25 @@ func WithinSame(root, path string) (string, bool) {
 
 		dir = parent
 	}
+}
+
+// WithinAny is the first of roots that holds path, and path relative to it,
+// compared as WithinSame compares them: by name against every root before
+// the walk up by identity against any, which costs a stat per directory.
+func WithinAny(roots []string, path string) (i int, rel string, ok bool) {
+	for i, root := range roots {
+		if rel, ok := Within(root, path); ok {
+			return i, rel, true
+		}
+	}
+
+	for i, root := range roots {
+		if rel, ok := WithinSame(root, path); ok {
+			return i, rel, true
+		}
+	}
+
+	return -1, "", false
 }
 
 // Under is Within, and failing that Within with symlinks resolved as deep as
