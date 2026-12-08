@@ -14,7 +14,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -378,13 +377,12 @@ func (f *importFS) Open(name string) (fs.File, error) {
 		return nil, err
 	}
 
-	joined := f.doc.join(name)
-	content, err := f.doc.root.ReadFile(joined)
+	content, err := f.doc.read(name)
 	if err != nil {
 		return nil, err
 	}
 
-	info, err := f.doc.root.Stat(joined)
+	info, err := f.doc.root.Stat(f.doc.join(name))
 	if err != nil {
 		return nil, err
 	}
@@ -431,6 +429,13 @@ func (d document) check(name string) error {
 	return d.root.CheckReadable(filepath.Dir(d.path), name)
 }
 
+// read reads a file a diagram names, held to the document's boundary as check
+// holds it: on disk through the directory of the boundary that holds it, so a
+// link swapped in after the check is refused rather than followed out.
+func (d document) read(name string) ([]byte, error) {
+	return d.root.ReadReference(filepath.Dir(d.path), name)
+}
+
 // join is name read relative to the document's directory. On disk an
 // absolute name is read as written; in an fs.FS check has refused one.
 func (d document) join(name string) string {
@@ -441,12 +446,6 @@ func (d document) join(name string) string {
 // references has checked. It also returns every image read, each named, for a
 // checksum taken over the source to cover them too.
 func bundleLocal(doc document, svg []byte) (out, read []byte, err error) {
-	readImage, done, err := localImages(doc)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer done()
-
 	// One pass, each image read once however often it is drawn.
 	inlined := map[string][]byte{}
 	svg = image.ReplaceAllFunc(svg, func(match []byte) []byte {
@@ -463,7 +462,7 @@ func bundleLocal(doc document, svg []byte) (out, read []byte, err error) {
 			return done
 		}
 
-		content, readErr := readImage(href)
+		content, readErr := doc.read(href)
 		if readErr != nil {
 			err = fmt.Errorf("references %q: %w", href, readErr)
 			return match
@@ -486,166 +485,6 @@ func bundleLocal(doc document, svg []byte) (out, read []byte, err error) {
 	}
 
 	return svg, read, nil
-}
-
-// localImages reads the local images a drawing names: from the document's
-// fs.FS, or from disk through an os.Root at each directory of the document's
-// boundary.
-func localImages(doc document) (read func(name string) ([]byte, error), done func(), err error) {
-	if doc.inFS() {
-		return func(name string) ([]byte, error) { return doc.root.ReadFile(doc.join(name)) }, func() {}, nil
-	}
-
-	dirs := boundaryDirs(doc.root.Boundary(), fspath.ResolveAbsolute(filepath.Dir(doc.path)))
-	if len(dirs) == 0 {
-		return nil, nil, fmt.Errorf("%w: the attachment root holds neither the document's directory nor the working directory",
-			attachment.ErrOutsideProject)
-	}
-
-	images := newDiskImages(dirs)
-
-	return func(name string) ([]byte, error) {
-		return images.read(fspath.ResolveAbsolute(doc.join(name)))
-	}, images.close, nil
-}
-
-// diskImages reads images from beneath the directories of a document's
-// boundary, opening each as an os.Root when an image under it is first read.
-type diskImages struct {
-	dirs []string
-	open []*os.Root
-}
-
-func newDiskImages(dirs []string) *diskImages {
-	return &diskImages{dirs: dirs, open: make([]*os.Root, len(dirs))}
-}
-
-// read reads a file references has held to the boundary, path joined and
-// resolved as it resolved it, so that the file read is the file checked,
-// through the root of the directory that holds it: a link swapped in since is
-// held to that directory rather than followed out of it.
-func (d *diskImages) read(path string) ([]byte, error) {
-	i, rel, ok := fspath.WithinAny(d.dirs, path)
-	if !ok {
-		return nil, fmt.Errorf("%w: it is outside %s", attachment.ErrOutsideProject, strings.Join(d.dirs, " and "))
-	}
-
-	root, err := d.root(i)
-	if err != nil {
-		return nil, err
-	}
-
-	content, err := root.ReadFile(rel)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		// Resolved again: a link swapped in since leads elsewhere now.
-		if _, ok := fspath.WithinSame(d.dirs[i], fspath.ResolveDeepest(path)); !ok {
-			return nil, fmt.Errorf("%w: it now leads outside %s: %w", attachment.ErrOutsideProject, d.dirs[i], err)
-		}
-	}
-
-	return content, err
-}
-
-// root is the os.Root of the i-th directory, opened the first time it is
-// asked for.
-func (d *diskImages) root(i int) (*os.Root, error) {
-	if d.open[i] == nil {
-		root, err := os.OpenRoot(d.dirs[i])
-		if err != nil {
-			return nil, err
-		}
-
-		d.open[i] = root
-	}
-
-	return d.open[i], nil
-}
-
-func (d *diskImages) close() {
-	for _, root := range d.open {
-		if root != nil {
-			_ = root.Close()
-		}
-	}
-}
-
-// boundaryDirs are the directories on disk a document's files are held to,
-// resolved as the boundary check resolves them, dir being the document's
-// directory: the document's under BoundaryDocument; by default it and the
-// working directory, either of which a file may be in; and under a boundary
-// naming a directory, of each of those the deeper of it and that directory
-// where one is inside the other, since a file has to be inside both. One
-// inside another is left out, so at most one holds a file.
-func boundaryDirs(boundary attachment.Boundary, dir string) []string {
-	if boundary == attachment.BoundaryDocument {
-		return []string{dir}
-	}
-
-	dirs := []string{dir}
-	if cwd, err := os.Getwd(); err == nil {
-		dirs = append(dirs, fspath.ResolveDeepest(cwd))
-	}
-
-	if boundary.NamesDirectory() {
-		named := fspath.ResolveAbsolute(string(boundary))
-
-		var narrowed []string
-
-		for _, d := range dirs {
-			if deeper, ok := deeperOf(named, d); ok {
-				narrowed = append(narrowed, deeper)
-			}
-		}
-
-		dirs = narrowed
-	}
-
-	return outermost(dirs)
-}
-
-// deeperOf is whichever of a and b is inside the other, and false when
-// neither is.
-func deeperOf(a, b string) (string, bool) {
-	if _, ok := fspath.WithinSame(a, b); ok {
-		return b, true
-	}
-
-	if _, ok := fspath.WithinSame(b, a); ok {
-		return a, true
-	}
-
-	return "", false
-}
-
-// outermost is dirs without any that is inside another of them, the first of
-// two that are the same directory kept.
-func outermost(dirs []string) []string {
-	var kept []string
-
-	for i, d := range dirs {
-		inside := false
-
-		for j, other := range dirs {
-			if j == i {
-				continue
-			}
-
-			if _, ok := fspath.Within(other, d); ok {
-				_, same := fspath.Within(d, other)
-				inside = !same || j < i
-			}
-
-			if inside {
-				break
-			}
-		}
-
-		if !inside {
-			kept = append(kept, d)
-		}
-	}
-
-	return kept
 }
 
 // appendRead adds a file read for a diagram to read, named, in the form a

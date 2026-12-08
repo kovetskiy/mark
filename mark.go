@@ -1783,13 +1783,10 @@ func settlePlatform(ctx context.Context, api *confluence.API, mode ModeConfig) e
 // a byte-order mark in front of the header, a header inside an ignored region
 // -- is a different title from the one the page is published under.
 func readSource(file string) (source, markdown []byte, lineOf func(int) int, err error) {
-	if err := checkDocumentPath(file); err != nil {
-		return nil, nil, nil, err
-	}
-
-	// The path that was checked: the OS would apply a ".." in file after
-	// following the symlink in front of it, where the check took it away first.
-	source, err = os.ReadFile(absPath(file))
+	// Read as absPath names it, the path the check holds: the OS would apply
+	// a ".." in file after following the symlink in front of it, where the
+	// check takes it away first.
+	source, err = readDocumentFile(absPath(file))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("unable to read file %q: %w", file, err)
 	}
@@ -1817,18 +1814,15 @@ func prepareSource(file string, source []byte) (_, markdown []byte, lineOf func(
 	return source, markdown, lineOf, nil
 }
 
-// checkDocumentPath holds a document to the boundary every file it names is
-// held to. The root is the working directory for a document named inside it,
-// and otherwise the closest directory holding both, rather than the document's
-// own, because a glob follows directory symlinks: docs/x/a.md under a link
-// docs/x has its directory outside with it.
-func checkDocumentPath(file string) error {
-	abs := absPath(file)
-	if err := attachment.CheckReadable(documentRoot(abs), abs); err != nil {
-		return fmt.Errorf("unable to read file %q: %w", file, err)
-	}
-
-	return nil
+// readDocumentFile reads a document, held to the boundary every file it names
+// is held to, and through it, so that a symbolic link swapped in after the
+// check is refused rather than followed out. The root is the working
+// directory for a document named inside it, and otherwise the closest
+// directory holding both, rather than the document's own, because a glob
+// follows directory symlinks: docs/x/a.md under a link docs/x has its
+// directory outside with it.
+func readDocumentFile(abs string) ([]byte, error) {
+	return attachment.Root{}.ReadReference(documentRoot(abs), abs)
 }
 
 // documentRoot is the directory a document is held to. The working directory

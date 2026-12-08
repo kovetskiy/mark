@@ -50,6 +50,15 @@ func TestBoundaryIgnoresCaseWhereTheFileSystemDoes(t *testing.T) {
 	require.NoError(t, root.CheckReadable("docs", filepath.Join(repo, "docs", "a.txt")))
 	require.ErrorIs(t, root.checkAttachment("docs", "../other/b.txt"), ErrOutsideProject)
 
+	// Read as it was checked, through the directory spelt as the boundary
+	// spells it.
+	content, err := root.ReadReference("docs", filepath.Join(repo, "docs", "a.txt"))
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(repo, "docs", "a.txt"), string(content))
+
+	_, err = ResolveLocalAttachment(root, "docs", "a.txt")
+	require.NoError(t, err)
+
 	document := Root{}.WithBoundary(BoundaryDocument)
 	require.NoError(t, document.checkAttachment("Docs", "../docs/a.txt"))
 	require.NoError(t, document.CheckReadable("DOCS", filepath.Join(repo, "docs", "a.txt")))
@@ -60,6 +69,9 @@ func TestBoundaryIgnoresCaseWhereTheFileSystemDoes(t *testing.T) {
 	t.Chdir(filepath.Join(repo, "DOCS"))
 	require.NoError(t, Root{}.checkAttachment("../other", "../docs/a.txt"))
 	require.NoError(t, CheckReadable("../other", filepath.Join(repo, "docs", "a.txt")))
+
+	_, err = Root{}.ReadReference("../other", filepath.Join(repo, "docs", "a.txt"))
+	require.NoError(t, err)
 
 	t.Chdir(repo)
 

@@ -9,6 +9,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/kovetskiy/mark/v17/internal/fspath"
 )
 
 // Root is where the files a document names are read from, and the boundary
@@ -297,14 +299,30 @@ func (r Root) checkDisk(name string) error {
 	return CheckWithin(r.includePath, name)
 }
 
+// openDisk opens name, which r reads from disk: as it is for the zero Root,
+// whose callers hold it to the boundary, and for a Root reading from an
+// fs.FS through the include path, which is all of the disk it may reach.
+func (r Root) openDisk(name string) (*os.File, error) {
+	if r.fsys == nil {
+		return os.Open(name)
+	}
+
+	if err := r.checkDisk(name); err != nil {
+		return nil, err
+	}
+
+	return openWithin([]string{fspath.ResolveAbsolute(r.includePath)}, name)
+}
+
 // Open implements Opener.
 func (r Root) Open(name string) (io.ReadCloser, error) {
 	if r.OnDisk(name) {
-		if err := r.checkDisk(name); err != nil {
+		file, err := r.openDisk(name)
+		if err != nil {
 			return nil, err
 		}
 
-		return os.Open(name)
+		return file, nil
 	}
 
 	inside, err := r.inside("open", name)
@@ -343,11 +361,17 @@ func (r Root) Stat(name string) (fs.FileInfo, error) {
 // ReadFile reads the file name names.
 func (r Root) ReadFile(name string) ([]byte, error) {
 	if r.OnDisk(name) {
-		if err := r.checkDisk(name); err != nil {
-			return nil, err
+		if r.fsys == nil {
+			return os.ReadFile(name)
 		}
 
-		return os.ReadFile(name)
+		file, err := r.openDisk(name)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+
+		return io.ReadAll(file)
 	}
 
 	inside, err := r.inside("read", name)
@@ -394,6 +418,29 @@ func (r Root) CheckReadable(base, reference string) error {
 	}
 
 	return r.holdInFS(base, joined, reference)
+}
+
+// ReadReference reads the file a document in base names by reference, once
+// CheckReadable allows it: on the local disk through an os.Root at the
+// directory of r's boundary that holds it, so that a symbolic link swapped in
+// after the check is refused with ErrOutsideProject rather than followed out
+// of it; in an fs.FS as ReadFile reads it, the name joined to base as
+// CheckReadable joins it.
+func (r Root) ReadReference(base, reference string) ([]byte, error) {
+	if err := r.CheckReadable(base, reference); err != nil {
+		return nil, err
+	}
+
+	if r.fsys == nil {
+		return readWithin(r.boundary.dirs(base), fspath.Reference(base, reference))
+	}
+
+	joined := reference
+	if !isAbs(reference) {
+		joined = filepath.Join(base, reference)
+	}
+
+	return r.ReadFile(joined)
 }
 
 // holdInFS holds joined, a name in the fs.FS, inside it and then to r's

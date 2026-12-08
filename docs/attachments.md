@@ -131,6 +131,11 @@ out of the repository, fails the file rather than being uploaded. A document
 says which files to publish, and on a repository that accepts pull requests a
 document is something a contributor writes.
 
+A file that passes is read from beneath whichever of those directories holds
+it, so a symlink changed to lead out of it after the check is refused at the
+read too. The same goes for the document itself, an include, and a d2
+diagram's imports and images.
+
 If a legitimate attachment lives outside, publish from a directory that contains
 both it and the documents.
 
