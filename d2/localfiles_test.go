@@ -2,6 +2,7 @@ package d2
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"testing"
@@ -196,4 +197,29 @@ func TestRenderSVGInlinesAnyImageFormat(t *testing.T) {
 		Options{Output: imageformat.SVG, InputPath: filepath.Join(project, "doc.md"), Scale: 1.0})
 	require.NoError(t, err)
 	assert.Contains(t, string(got.FileBytes), "data:image/bmp;base64")
+}
+
+// TestRenderSVGClimbsOutOfALinkedDirectoryAsTheCheckDid: a ".." from a
+// directory of documents that is a link leaves the link, as references judged
+// it, and not the directory the link leads to.
+func TestRenderSVGClimbsOutOfALinkedDirectoryAsTheCheckDid(t *testing.T) {
+	base := realTempDir(t)
+	project := filepath.Join(base, "project")
+	real := filepath.Join(base, "real")
+	require.NoError(t, os.MkdirAll(filepath.Join(project, "shared"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(base, "shared"), 0o700))
+	require.NoError(t, os.MkdirAll(real, 0o700))
+	require.NoError(t, os.Symlink(real, filepath.Join(project, "docs")))
+
+	checked := onePixelPNG(t)
+	require.NoError(t, os.WriteFile(filepath.Join(project, "shared", "icon.png"), checked, 0o600))
+	// What the link's target would climb to instead.
+	require.NoError(t, os.WriteFile(filepath.Join(base, "shared", "icon.png"), []byte("GIF89a"), 0o600))
+	t.Chdir(project)
+
+	got, err := Render(context.Background(), "linked", []byte("a: {icon: ../shared/icon.png}\n"), Options{
+		Output: imageformat.SVG, InputPath: filepath.Join(project, "docs", "doc.md"), Scale: 1.0,
+	})
+	require.NoError(t, err)
+	assert.Contains(t, string(got.FileBytes), "data:image/png;base64,"+base64.StdEncoding.EncodeToString(checked))
 }
