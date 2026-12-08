@@ -496,10 +496,14 @@ func localImages(doc document) (read func(name string) ([]byte, error), done fun
 		return func(name string) ([]byte, error) { return doc.root.ReadFile(doc.join(name)) }, func() {}, nil
 	}
 
-	images := newDiskImages(boundaryDirs(doc.root.Boundary(), fspath.ResolveAbsolute(filepath.Dir(doc.path))))
+	dirs := boundaryDirs(doc.root.Boundary(), fspath.ResolveAbsolute(filepath.Dir(doc.path)))
+	if len(dirs) == 0 {
+		return nil, nil, fmt.Errorf("%w: the attachment root holds neither the document's directory nor the working directory",
+			attachment.ErrOutsideProject)
+	}
 
-	// Joined and resolved as references resolved it, so that the file read is
-	// the file checked, a ".." included.
+	images := newDiskImages(dirs)
+
 	return func(name string) ([]byte, error) {
 		return images.read(fspath.ResolveAbsolute(doc.join(name)))
 	}, images.close, nil
@@ -508,62 +512,57 @@ func localImages(doc document) (read func(name string) ([]byte, error), done fun
 // diskImages reads images from beneath the directories of a document's
 // boundary, opening each as an os.Root when an image under it is first read.
 type diskImages struct {
-	dirs  []string
-	roots []*os.Root
+	dirs []string
+	open []*os.Root
 }
 
 func newDiskImages(dirs []string) *diskImages {
-	return &diskImages{dirs: dirs, roots: make([]*os.Root, len(dirs))}
+	return &diskImages{dirs: dirs, open: make([]*os.Root, len(dirs))}
 }
 
-// read reads a file references has held to the boundary, path resolved as it
-// resolved it, through the root of a directory that holds it: a link swapped
-// in since is held to that directory rather than followed out of it.
+// read reads a file references has held to the boundary, path joined and
+// resolved as it resolved it, so that the file read is the file checked,
+// through the root of the directory that holds it: a link swapped in since is
+// held to that directory rather than followed out of it.
 func (d *diskImages) read(path string) ([]byte, error) {
-	if len(d.dirs) == 0 {
-		return nil, fmt.Errorf("%w: the attachment root holds neither the document's directory nor the working directory",
-			attachment.ErrOutsideProject)
+	i, rel, ok := fspath.WithinAny(d.dirs, path)
+	if !ok {
+		return nil, fmt.Errorf("%w: it is outside %s", attachment.ErrOutsideProject, strings.Join(d.dirs, " and "))
 	}
 
-	var escaped error
+	root, err := d.root(i)
+	if err != nil {
+		return nil, err
+	}
 
-	for i, dir := range d.dirs {
-		rel, ok := fspath.WithinSame(dir, path)
-		if !ok {
-			continue
+	content, err := root.ReadFile(rel)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		// Resolved again: a link swapped in since leads elsewhere now.
+		if _, ok := fspath.WithinSame(d.dirs[i], fspath.ResolveDeepest(path)); !ok {
+			return nil, fmt.Errorf("%w: it now leads outside %s: %w", attachment.ErrOutsideProject, d.dirs[i], err)
 		}
+	}
 
-		if d.roots[i] == nil {
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				return nil, err
-			}
+	return content, err
+}
 
-			d.roots[i] = root
-		}
-
-		content, err := d.roots[i].ReadFile(rel)
-		if err == nil || errors.Is(err, fs.ErrNotExist) {
-			return content, err
-		}
-
-		if _, ok := fspath.WithinSame(dir, fspath.ResolveDeepest(path)); ok {
+// root is the os.Root of the i-th directory, opened the first time it is
+// asked for.
+func (d *diskImages) root(i int) (*os.Root, error) {
+	if d.open[i] == nil {
+		root, err := os.OpenRoot(d.dirs[i])
+		if err != nil {
 			return nil, err
 		}
 
-		// Another directory of the boundary may hold where it leads now.
-		escaped = fmt.Errorf("%w: it now leads outside %s: %w", attachment.ErrOutsideProject, dir, err)
+		d.open[i] = root
 	}
 
-	if escaped != nil {
-		return nil, escaped
-	}
-
-	return nil, fmt.Errorf("%w: it is outside %s", attachment.ErrOutsideProject, strings.Join(d.dirs, " and "))
+	return d.open[i], nil
 }
 
 func (d *diskImages) close() {
-	for _, root := range d.roots {
+	for _, root := range d.open {
 		if root != nil {
 			_ = root.Close()
 		}
@@ -575,7 +574,8 @@ func (d *diskImages) close() {
 // directory: the document's under BoundaryDocument; by default it and the
 // working directory, either of which a file may be in; and under a boundary
 // naming a directory, of each of those the deeper of it and that directory
-// where one is inside the other, since a file has to be inside both.
+// where one is inside the other, since a file has to be inside both. One
+// inside another is left out, so at most one holds a file.
 func boundaryDirs(boundary attachment.Boundary, dir string) []string {
 	if boundary == attachment.BoundaryDocument {
 		return []string{dir}
@@ -586,30 +586,66 @@ func boundaryDirs(boundary attachment.Boundary, dir string) []string {
 		dirs = append(dirs, fspath.ResolveDeepest(cwd))
 	}
 
-	if !boundary.NamesDirectory() {
-		return dirs
+	if boundary.NamesDirectory() {
+		named := fspath.ResolveAbsolute(string(boundary))
+
+		var narrowed []string
+
+		for _, d := range dirs {
+			if deeper, ok := deeperOf(named, d); ok {
+				narrowed = append(narrowed, deeper)
+			}
+		}
+
+		dirs = narrowed
 	}
 
-	named := fspath.ResolveAbsolute(string(boundary))
+	return outermost(dirs)
+}
 
-	var narrowed []string
+// deeperOf is whichever of a and b is inside the other, and false when
+// neither is.
+func deeperOf(a, b string) (string, bool) {
+	if _, ok := fspath.WithinSame(a, b); ok {
+		return b, true
+	}
 
-	for _, d := range dirs {
-		deeper := d
-		if _, ok := fspath.WithinSame(named, d); !ok {
-			if _, ok := fspath.WithinSame(d, named); !ok {
+	if _, ok := fspath.WithinSame(b, a); ok {
+		return a, true
+	}
+
+	return "", false
+}
+
+// outermost is dirs without any that is inside another of them, the first of
+// two that are the same directory kept.
+func outermost(dirs []string) []string {
+	var kept []string
+
+	for i, d := range dirs {
+		inside := false
+
+		for j, other := range dirs {
+			if j == i {
 				continue
 			}
 
-			deeper = named
+			if _, ok := fspath.Within(other, d); ok {
+				_, same := fspath.Within(d, other)
+				inside = !same || j < i
+			}
+
+			if inside {
+				break
+			}
 		}
 
-		if !slices.Contains(narrowed, deeper) {
-			narrowed = append(narrowed, deeper)
+		if !inside {
+			kept = append(kept, d)
 		}
 	}
 
-	return narrowed
+	return kept
 }
 
 // appendRead adds a file read for a diagram to read, named, in the form a

@@ -45,7 +45,10 @@ func TestBoundaryDirsAreTheBoundaryOnDisk(t *testing.T) {
 			cwd: project, dir: docs, boundary: attachment.BoundaryDocument, want: []string{docs},
 		},
 		"the working directory, holding the document": {
-			cwd: project, dir: docs, want: []string{docs, project},
+			cwd: project, dir: docs, want: []string{project},
+		},
+		"the same directory twice": {
+			cwd: docs, dir: docs, want: []string{docs},
 		},
 		"the two apart": {
 			cwd: elsewhere, dir: docs, want: []string{docs, elsewhere},
@@ -54,7 +57,7 @@ func TestBoundaryDirsAreTheBoundaryOnDisk(t *testing.T) {
 			cwd: project, dir: docs, boundary: attachment.Boundary(docs), want: []string{docs},
 		},
 		"a directory named around the default": {
-			cwd: project, dir: docs, boundary: attachment.Boundary(base), want: []string{docs, project},
+			cwd: project, dir: docs, boundary: attachment.Boundary(base), want: []string{project},
 		},
 		"a directory named around one of two apart": {
 			cwd: elsewhere, dir: docs, boundary: attachment.Boundary(project), want: []string{docs},
@@ -71,51 +74,38 @@ func TestBoundaryDirsAreTheBoundaryOnDisk(t *testing.T) {
 }
 
 // TestLocalImagesAreHeldToTheBoundary: whatever references allowed, the read
-// itself does not leave the boundary's directory.
+// itself does not leave the boundary's directories, whether the working
+// directory holds the document's or the two are apart.
 func TestLocalImagesAreHeldToTheBoundary(t *testing.T) {
-	base := realTempDir(t)
-	project := filepath.Join(base, "project")
-	require.NoError(t, os.MkdirAll(project, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(base, "secret.png"), onePixelPNG(t), 0o600))
-	require.NoError(t, os.Symlink(filepath.Join("..", "secret.png"), filepath.Join(project, "link.png")))
-	t.Chdir(project)
+	for name, layout := range map[string]struct{ docs, work string }{
+		"one inside the other": {docs: "project", work: "project"},
+		"the two apart":        {docs: "docs", work: "work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := realTempDir(t)
+			docs := filepath.Join(base, layout.docs)
+			work := filepath.Join(base, layout.work)
+			require.NoError(t, os.MkdirAll(docs, 0o700))
+			require.NoError(t, os.MkdirAll(work, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(base, "secret.png"), onePixelPNG(t), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(work, "icon.png"), onePixelPNG(t), 0o600))
+			require.NoError(t, os.Symlink(filepath.Join("..", "secret.png"), filepath.Join(docs, "link.png")))
+			t.Chdir(work)
 
-	read, done, err := localImages(document{path: filepath.Join(project, "doc.md")})
-	require.NoError(t, err)
-	defer done()
+			read, done, err := localImages(document{path: filepath.Join(docs, "doc.md")})
+			require.NoError(t, err)
+			defer done()
 
-	for _, name := range []string{"../secret.png", "link.png", filepath.Join(base, "secret.png")} {
-		_, err := read(name)
-		require.ErrorIs(t, err, attachment.ErrOutsideProject, name)
+			for _, name := range []string{"../secret.png", "link.png", filepath.Join(base, "secret.png")} {
+				_, err := read(name)
+				require.ErrorIs(t, err, attachment.ErrOutsideProject, name)
+			}
+
+			content, err := read(filepath.Join(work, "icon.png"))
+			require.NoError(t, err)
+			assert.Equal(t, onePixelPNG(t), content)
+		})
 	}
-}
-
-// TestLocalImagesAreHeldToEachBoundaryDirectory: with the document's
-// directory and the working directory apart, a read is held to the one that
-// holds the image, not to the directory above both.
-func TestLocalImagesAreHeldToEachBoundaryDirectory(t *testing.T) {
-	base := realTempDir(t)
-	docs := filepath.Join(base, "docs")
-	work := filepath.Join(base, "work")
-	require.NoError(t, os.MkdirAll(docs, 0o700))
-	require.NoError(t, os.MkdirAll(work, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(base, "secret.png"), onePixelPNG(t), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(work, "icon.png"), onePixelPNG(t), 0o600))
-	require.NoError(t, os.Symlink(filepath.Join("..", "secret.png"), filepath.Join(docs, "link.png")))
-	t.Chdir(work)
-
-	read, done, err := localImages(document{path: filepath.Join(docs, "doc.md")})
-	require.NoError(t, err)
-	defer done()
-
-	for _, name := range []string{"../secret.png", "link.png", filepath.Join(base, "secret.png")} {
-		_, err := read(name)
-		require.ErrorIs(t, err, attachment.ErrOutsideProject, name)
-	}
-
-	content, err := read(filepath.Join("..", "work", "icon.png"))
-	require.NoError(t, err)
-	assert.Equal(t, onePixelPNG(t), content)
 }
 
 // TestDiskImagesHoldALinkSwappedInAfterTheCheck: a link that leads out of
@@ -140,11 +130,17 @@ func TestDiskImagesHoldALinkSwappedInAfterTheCheck(t *testing.T) {
 	assert.Contains(t, err.Error(), "now leads outside")
 }
 
-// TestDiskImagesWithNoDirectoryToReadFrom: an attachment root apart from
+// TestLocalImagesWithNoDirectoryToReadFrom: an attachment root apart from
 // both the document's directory and the working directory leaves nothing to
 // read from, and says so.
-func TestDiskImagesWithNoDirectoryToReadFrom(t *testing.T) {
-	_, err := newDiskImages(nil).read(filepath.Join(realTempDir(t), "icon.png"))
+func TestLocalImagesWithNoDirectoryToReadFrom(t *testing.T) {
+	base := realTempDir(t)
+	t.Chdir(base)
+
+	_, _, err := localImages(document{
+		path: filepath.Join(base, "doc.md"),
+		root: attachment.FSRoot(nil).WithBoundary(attachment.Boundary(t.TempDir())),
+	})
 	require.ErrorIs(t, err, attachment.ErrOutsideProject)
 	assert.Contains(t, err.Error(), "holds neither")
 }
