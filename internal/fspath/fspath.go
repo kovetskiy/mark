@@ -3,6 +3,7 @@
 package fspath
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -41,6 +42,40 @@ func ResolveDeepest(path string) string {
 		rest = filepath.Join(last, rest)
 		path = parent
 	}
+}
+
+// Absolute is path made absolute without cleaning it, as filepath.Abs does:
+// a ".." after a link is taken from the link's target when the path is
+// opened, and ResolveDeepest takes it so only if it is still there.
+func Absolute(path string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+
+	// On Windows "\x" is on the working directory's drive and "D:x" is
+	// relative to D:'s own directory, so neither goes below the working
+	// directory; filepath.Abs knows where they lead.
+	if filepath.VolumeName(path) != "" || (path != "" && os.IsPathSeparator(path[0])) {
+		return filepath.Abs(path)
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+
+	return cwd + string(filepath.Separator) + path, nil
+}
+
+// ResolveAbsolute is path made absolute with Absolute and resolved with
+// ResolveDeepest, or resolved as given when the working directory cannot be
+// read.
+func ResolveAbsolute(path string) string {
+	if abs, err := Absolute(path); err == nil {
+		path = abs
+	}
+
+	return ResolveDeepest(path)
 }
 
 // splitLast is path without its last element, and that element, as written:

@@ -504,15 +504,7 @@ func localImages(doc document) (read func(name string) ([]byte, error), done fun
 		return func(name string) ([]byte, error) { return doc.root.ReadFile(doc.join(name)) }, func() {}, nil
 	}
 
-	// A relative name is joined to the directory as written, as references
-	// joins it, so that a ".." leaves a linked directory the way the check
-	// saw it leave and not from the link's target.
-	dir, err := filepath.Abs(filepath.Dir(doc.path))
-	if err != nil {
-		return nil, nil, err
-	}
-
-	rootDir, err := boundaryDir(doc.root.Boundary(), fspath.ResolveDeepest(dir))
+	rootDir, err := boundaryDir(doc.root.Boundary(), fspath.ResolveAbsolute(filepath.Dir(doc.path)))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -523,18 +515,18 @@ func localImages(doc document) (read func(name string) ([]byte, error), done fun
 	}
 
 	read = func(name string) ([]byte, error) {
-		if !filepath.IsAbs(name) {
-			name = filepath.Join(dir, name)
-		}
+		// Joined and resolved as references resolved it, so that the file
+		// read is the file checked, a ".." included.
+		resolved := fspath.ResolveAbsolute(doc.join(name))
 
-		rel, ok := fspath.Within(rootDir, fspath.ResolveDeepest(name))
+		rel, ok := fspath.Within(rootDir, resolved)
 		if !ok {
 			return nil, fmt.Errorf("%w: it is outside %s", attachment.ErrOutsideProject, rootDir)
 		}
 
 		content, err := root.ReadFile(rel)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			if _, ok := fspath.Within(rootDir, fspath.ResolveDeepest(name)); !ok {
+			if _, ok := fspath.Within(rootDir, fspath.ResolveAbsolute(doc.join(name))); !ok {
 				return nil, fmt.Errorf("%w: it now leads outside %s: %w", attachment.ErrOutsideProject, rootDir, err)
 			}
 		}
