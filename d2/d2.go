@@ -434,11 +434,7 @@ func (d document) check(name string) error {
 // join is name read relative to the document's directory. On disk an
 // absolute name is read as written; in an fs.FS check has refused one.
 func (d document) join(name string) string {
-	if filepath.IsAbs(name) {
-		return name
-	}
-
-	return filepath.Join(filepath.Dir(d.path), name)
+	return fspath.Reference(filepath.Dir(d.path), name)
 }
 
 // bundleLocal inlines the local images a drawing references, which
@@ -495,10 +491,11 @@ func bundleLocal(doc document, svg []byte) (out, read []byte, err error) {
 // localImages reads the local images a drawing names: from the document's
 // fs.FS, or from disk through an os.Root at the document's boundary.
 //
-// references has held each image to that boundary by resolving its path, so
-// on disk the name is resolved the same way and read from beneath the root:
-// a link swapped in after the check is held to the root rather than followed
-// out of it.
+// references has held each image to that boundary by joining its name to the
+// document's directory and resolving the result, a ".." taken as an open
+// takes it, so on disk the name is resolved the same way and read from
+// beneath the root: a link swapped in after the check is held to the root
+// rather than followed out of it.
 func localImages(doc document) (read func(name string) ([]byte, error), done func(), err error) {
 	if doc.inFS() {
 		return func(name string) ([]byte, error) { return doc.root.ReadFile(doc.join(name)) }, func() {}, nil
@@ -515,18 +512,17 @@ func localImages(doc document) (read func(name string) ([]byte, error), done fun
 	}
 
 	read = func(name string) ([]byte, error) {
-		// Joined and resolved as references resolved it, so that the file
-		// read is the file checked, a ".." included.
-		resolved := fspath.ResolveAbsolute(doc.join(name))
+		path := doc.join(name)
 
-		rel, ok := fspath.Within(rootDir, resolved)
+		rel, ok := fspath.Within(rootDir, fspath.ResolveAbsolute(path))
 		if !ok {
 			return nil, fmt.Errorf("%w: it is outside %s", attachment.ErrOutsideProject, rootDir)
 		}
 
 		content, err := root.ReadFile(rel)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			if _, ok := fspath.Within(rootDir, fspath.ResolveAbsolute(doc.join(name))); !ok {
+			// Resolved again: a link swapped in since leads elsewhere now.
+			if _, ok := fspath.Within(rootDir, fspath.ResolveAbsolute(path)); !ok {
 				return nil, fmt.Errorf("%w: it now leads outside %s: %w", attachment.ErrOutsideProject, rootDir, err)
 			}
 		}
@@ -558,12 +554,7 @@ func boundaryDir(boundary attachment.Boundary, dir string) (string, error) {
 		return shared, nil
 	}
 
-	named, err := filepath.Abs(string(boundary))
-	if err != nil {
-		return "", err
-	}
-
-	named = fspath.ResolveDeepest(named)
+	named := fspath.ResolveAbsolute(string(boundary))
 	if _, ok := fspath.Within(named, shared); ok {
 		return shared, nil
 	}
