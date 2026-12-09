@@ -272,7 +272,7 @@ func onePixelPNG(t *testing.T) []byte {
 // TestRenderSVGWillNotFetchWhatItWasNotAskedTo covers the request a diagram
 // can make of the machine publishing it.
 //
-// d2's bundler fetches every URL a drawing names, with a client that follows
+// The bundler fetches every URL a drawing names, with a client that follows
 // redirects and declines nothing -- not loopback, not link-local, not a cloud
 // metadata address -- and publishes what comes back inside the SVG. A document
 // nobody vetted, a pull request from a fork, would otherwise read a credential
@@ -400,7 +400,7 @@ func TestRenderPNGFetchesWhenAskedTo(t *testing.T) {
 }
 
 // TestRenderSVGWillNotReadOutsideTheProject covers a file the document names
-// but has no business naming: an absolute path, which d2's bundler reads
+// but has no business naming: an absolute path, which a bundler reads
 // exactly as written, and an upward one, which it cleans its way out with.
 //
 // Held to the boundary an attachment is held to, since a diagram naming a file
@@ -671,7 +671,7 @@ func TestRenderKeepsAServersHeaderOutOfTheDrawing(t *testing.T) {
 	assert.NotContains(t, string(drawn.FileBytes), "onload")
 }
 
-// TestRenderChecksTheDrawingAfterFetching: whatever d2's bundler writes into
+// TestRenderChecksTheDrawingAfterFetching: whatever the bundler writes into
 // the drawing is held to the check the drawing was, for either output.
 func TestRenderChecksTheDrawingAfterFetching(t *testing.T) {
 	bundle := bundleRemoteImages
