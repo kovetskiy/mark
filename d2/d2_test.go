@@ -102,6 +102,16 @@ func TestExtractD2Image(t *testing.T) {
 			ID:        "",
 		},
 			assert.NoError},
+		// Zero is the default scale, 1: the same checksum as "example".
+		{"zero-scale", []byte(diagram), 0, attachment.Attachment{
+			FileBytes: []byte{0x89, 0x50, 0x4e, 0x47, 0xd, 0xa, 0x1a, 0xa},
+			Filename:  "zero-scale.png",
+			Name:      "zero-scale",
+			Replace:   "zero-scale",
+			Checksum:  "40e75f93e09da9242d4b1ab8e2892665ec7d5bd1ac78a4b65210ee219cf62297",
+			ID:        "",
+		},
+			assert.NoError},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -171,23 +181,12 @@ func TestRenderSVGScalesWhatThePageShowsAndNotTheFile(t *testing.T) {
 	assert.Equal(t, plainWidth*2, scaledWidth, "the page shows it twice as wide")
 }
 
-// TestRenderZeroScaleIsTheDefault: a caller that never set the scale gets
-// what --d2-scale gives by default, the same attachment as at scale 1.
-func TestRenderZeroScaleIsTheDefault(t *testing.T) {
-	for _, output := range []imageformat.Format{imageformat.PNG, imageformat.SVG} {
-		t.Run(string(output), func(t *testing.T) {
-			one, err := Render(context.Background(), "example", []byte(diagram), Options{Output: output, Browser: browser, InputPath: "-", Scale: 1.0})
-			require.NoError(t, err)
-
-			zero, err := Render(context.Background(), "example", []byte(diagram), Options{Output: output, Browser: browser, InputPath: "-"})
-			require.NoError(t, err)
-
-			assert.Equal(t, one.Checksum, zero.Checksum)
-			assert.Equal(t, one.Filename, zero.Filename)
-			assert.Equal(t, one.Width, zero.Width)
-			assert.Equal(t, one.Height, zero.Height)
-			assert.NotEmpty(t, zero.Width)
-		})
+// TestRenderRefusesWhatIsNotAScale: a caller passing Options straight to
+// Render gets an error rather than a picture of no size.
+func TestRenderRefusesWhatIsNotAScale(t *testing.T) {
+	for _, scale := range []float64{-1, math.NaN(), math.Inf(1)} {
+		_, err := Render(context.Background(), "example", []byte(diagram), Options{Output: imageformat.SVG, Scale: scale})
+		require.Error(t, err, "a scale of %v is not one", scale)
 	}
 }
 
