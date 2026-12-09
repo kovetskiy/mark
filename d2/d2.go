@@ -214,18 +214,18 @@ func Render(ctx context.Context, title string, d2Diagram []byte, options Options
 
 	switch options.Output {
 	case imageformat.PNG, "":
-		return renderPNGAttachment(ctx, options.Browser, title, d2Diagram, options.document(), options.Scale, options.BundleRemote, options.Layout)
+		return renderPNGAttachment(ctx, title, d2Diagram, options)
 	case imageformat.SVG:
-		return renderSVGAttachment(ctx, title, d2Diagram, options.document(), options.Scale, options.BundleRemote, options.Layout)
+		return renderSVGAttachment(ctx, title, d2Diagram, options)
 	default:
 		return attachment.Attachment{}, fmt.Errorf("unknown d2 output %q: expected png or svg", options.Output)
 	}
 }
 
-// renderPNGAttachment draws a diagram as a PNG, rasterised in browser.
-func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title string, d2Diagram []byte, doc document, scale float64, bundleRemote bool, layout string) (attachment.Attachment, error) {
+// renderPNGAttachment draws a diagram as a PNG, rasterised in options.Browser.
+func renderPNGAttachment(ctx context.Context, title string, d2Diagram []byte, options Options) (attachment.Attachment, error) {
 	// Before the layout, which can take seconds, rather than after it.
-	if browser == nil {
+	if options.Browser == nil {
 		return attachment.Attachment{}, chrome.ErrNoBrowser
 	}
 
@@ -235,9 +235,10 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 	layoutCtx = d2log.WithDefault(layoutCtx)
 	defer cancel()
 
+	doc := options.document()
 	imports := &importFS{doc: doc}
 
-	out, _, _, engine, err := renderSVG(layoutCtx, d2Diagram, imports, layout)
+	out, _, _, engine, err := renderSVG(layoutCtx, d2Diagram, imports, options.Layout)
 	if err != nil {
 		return attachment.Attachment{}, err
 	}
@@ -251,12 +252,12 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 	var images []byte
 	if doc.inFS() {
 		var local bool
-		local, remote, err = references(out, doc, bundleRemote)
+		local, remote, err = references(out, doc, options.BundleRemote)
 		if err == nil && local {
 			out, images, err = bundleLocal(doc, out)
 		}
 	} else {
-		remote, err = remoteReferences(out, bundleRemote)
+		remote, err = remoteReferences(out, options.BundleRemote)
 	}
 	if err != nil {
 		return attachment.Attachment{}, fmt.Errorf("diagram %q: %w", title, err)
@@ -272,14 +273,14 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 	logctx.From(ctx).Debug().Msgf("Rendering: %q", title)
 	// d2 nests the diagram in an outer svg, so the inner one is what to
 	// screenshot: the outer one carries the padding.
-	pngBytes, width, height, err := browser.PNGFromSVG(ctx, out, `document.querySelector("svg > svg")`, scale)
+	pngBytes, width, height, err := options.Browser.PNGFromSVG(ctx, out, `document.querySelector("svg > svg")`, options.Scale)
 	if err != nil {
 		return attachment.Attachment{}, err
 	}
 
 	scaleAsBytes := make([]byte, 8)
 
-	binary.LittleEndian.PutUint64(scaleAsBytes, math.Float64bits(scale))
+	binary.LittleEndian.PutUint64(scaleAsBytes, math.Float64bits(options.Scale))
 
 	// What a diagram imports is part of what it draws, so a changed import
 	// changes the checksum; a diagram that imports nothing keeps the one it
@@ -326,15 +327,16 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 // than a picture of it: one file that is sharp at any zoom and whose text
 // stays text.
 //
-// scale multiplies the size the page displays it at. The file itself is the
-// same drawing whatever that is, so unlike the PNG's the scale is not part of
-// what identifies the attachment.
-func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, doc document, scale float64, bundleRemote bool, layout string) (attachment.Attachment, error) {
+// options.Scale multiplies the size the page displays it at. The file itself
+// is the same drawing whatever that is, so unlike the PNG's the scale is not
+// part of what identifies the attachment.
+func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, options Options) (attachment.Attachment, error) {
 	ctx, cancel := context.WithTimeout(ctx, renderTimeout)
 	ctx = d2log.WithDefault(ctx)
 	defer cancel()
 
-	out, width, height, _, err := renderSVG(ctx, d2Diagram, &importFS{doc: doc}, layout)
+	doc := options.document()
+	out, width, height, _, err := renderSVG(ctx, d2Diagram, &importFS{doc: doc}, options.Layout)
 	if err != nil {
 		return attachment.Attachment{}, err
 	}
@@ -350,7 +352,7 @@ func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, do
 	// against the document's boundary, and a URL against --d2-bundle-remote,
 	// whose fetches d2's bundler makes with a client that follows redirects to
 	// anywhere at all.
-	local, remote, err := references(out, doc, bundleRemote)
+	local, remote, err := references(out, doc, options.BundleRemote)
 	if err != nil {
 		return attachment.Attachment{}, fmt.Errorf("diagram %q: %w", title, err)
 	}
@@ -400,8 +402,8 @@ func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, do
 		FileBytes: out,
 		Checksum:  checkSum,
 		Replace:   title,
-		Width:     displayed(width, scale),
-		Height:    displayed(height, scale),
+		Width:     displayed(width, options.Scale),
+		Height:    displayed(height, options.Scale),
 	}, nil
 }
 
