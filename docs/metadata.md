@@ -294,6 +294,7 @@ The `--image-fit` CLI option (`MARK_IMAGE_FIT`, `image-fit` in the config file) 
 * An image its author sized, with `<img width="...">` (in pixels or as a percentage) or with a height, keeps that size.
 * An image of 760 pixels or more is still centred, but is not given the `wide` or `full-width` layout, which would widen it past its column.
 * Formulas keep their size.
+* `--mermaid-scale` and `--d2-scale` set the size a diagram is displayed at through that width, so with `--image-fit` an SVG diagram is shown as if the scale were 1, and a PNG diagram drawn at a scale above 1 may be shown at its pixel size, larger than it would otherwise be.
 * It cannot be combined with `--image-max-width`, which caps the display width that `--image-fit` leaves out.
 * `mark export` writes an image without a display width without a width, so that publishing it back with `--image-fit` fits it again.
 

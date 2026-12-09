@@ -78,16 +78,19 @@ func calculateDisplayWidth(originalWidth string, layout string) string {
 	return originalWidth
 }
 
-// fitWidth returns width, or no width when fit is set: Confluence then shows
-// the image at its own size and shrinks it to fit a narrower column, which it
-// does not do for an image given a width. The layout is worked out from it
-// too, since a breakout layout would widen an image no width bounds.
-func fitWidth(width string, fit bool) string {
+// placement is the ac:align, ac:layout and ac:width of an image displayed
+// width wide. With fit the image is given no width: Confluence then shows it at
+// its own size and shrinks it to fit a narrower column, which it does not do
+// for an image given a width. It is still centred when wide, but given no
+// breakout layout, which would widen it past its column.
+func placement(align, width string, fit bool) (effectiveAlign, layout, displayWidth string) {
+	effectiveAlign = calculateAlign(align, width)
 	if fit {
-		return ""
+		width = ""
 	}
+	layout = calculateLayout(effectiveAlign, width)
 
-	return width
+	return effectiveAlign, layout, calculateDisplayWidth(width, layout)
 }
 
 // capWidth returns width, or limit when width is a pixel count above it. A
@@ -240,9 +243,7 @@ func (r *ConfluenceImageRenderer) renderImage(writer util.BufWriter, source []by
 	// We were unable to resolve it locally, treat as URL
 	if err != nil {
 		width := r.declaredWidth(n, explicitWidth, explicitHeight, source)
-		effectiveAlign := calculateAlign(align, width)
-		effectiveLayout := calculateLayout(effectiveAlign, width)
-		displayWidth := calculateDisplayWidth(width, effectiveLayout)
+		effectiveAlign, effectiveLayout, displayWidth := placement(align, width, false)
 
 		err = r.Stdlib.Templates.ExecuteTemplate(
 			writer,
@@ -276,10 +277,8 @@ func (r *ConfluenceImageRenderer) renderImage(writer util.BufWriter, source []by
 
 		originalWidth, originalHeight := sizeToCap(attached, r.ImageMaxWidth)
 		effectiveWidth := r.cappedWidth(explicitWidth, explicitHeight, originalWidth)
-		effectiveAlign := calculateAlign(align, effectiveWidth)
 		fit := r.ImageFit && explicitWidth == "" && explicitHeight == ""
-		effectiveLayout := calculateLayout(effectiveAlign, fitWidth(effectiveWidth, fit))
-		displayWidth := fitWidth(calculateDisplayWidth(effectiveWidth, effectiveLayout), fit)
+		effectiveAlign, effectiveLayout, displayWidth := placement(align, effectiveWidth, fit)
 
 		err = r.Stdlib.Templates.ExecuteTemplate(
 			writer,

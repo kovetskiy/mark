@@ -182,10 +182,8 @@ func (r *ConfluenceFencedCodeBlockRenderer) renderFencedCodeBlock(writer util.Bu
 		}
 		r.Attachments.Attach(attachment)
 
-		width := capWidth(attachment.Width, r.Diagrams.ImageMaxWidth)
-		effectiveAlign := calculateAlign(r.Diagrams.ImageAlign, width)
-		effectiveLayout := calculateLayout(effectiveAlign, fitWidth(width, r.Diagrams.ImageFit))
-		displayWidth := fitWidth(calculateDisplayWidth(width, effectiveLayout), r.Diagrams.ImageFit)
+		effectiveAlign, effectiveLayout, displayWidth := placement(
+			r.Diagrams.ImageAlign, capWidth(attachment.Width, r.Diagrams.ImageMaxWidth), r.Diagrams.ImageFit)
 
 		err = r.Stdlib.Templates.ExecuteTemplate(
 			writer,
@@ -237,10 +235,8 @@ func (r *ConfluenceFencedCodeBlockRenderer) renderFencedCodeBlock(writer util.Bu
 		}
 		r.Attachments.Attach(att)
 
-		width := capWidth(att.Width, r.Diagrams.ImageMaxWidth)
-		effectiveAlign := calculateAlign(r.Diagrams.ImageAlign, width)
-		effectiveLayout := calculateLayout(effectiveAlign, fitWidth(width, r.Diagrams.ImageFit))
-		displayWidth := fitWidth(calculateDisplayWidth(width, effectiveLayout), r.Diagrams.ImageFit)
+		effectiveAlign, effectiveLayout, displayWidth := placement(
+			r.Diagrams.ImageAlign, capWidth(att.Width, r.Diagrams.ImageMaxWidth), r.Diagrams.ImageFit)
 
 		err = r.Stdlib.Templates.ExecuteTemplate(
 			writer,
