@@ -21,6 +21,7 @@ import (
 	mathjax "github.com/d2lang/mathjax-go"
 	"github.com/kovetskiy/mark/v17/attachment"
 	"github.com/kovetskiy/mark/v17/chrome"
+	"github.com/kovetskiy/mark/v17/diagram"
 	"github.com/kovetskiy/mark/v17/imageformat"
 	"github.com/kovetskiy/mark/v17/internal/rendercheck"
 )
@@ -73,6 +74,9 @@ type Options struct {
 // The name is derived from the formula rather than given by the author: math
 // has no equivalent of a diagram's title, and two identical formulas on a page
 // should be one attachment.
+//
+// A formula that fails is a *diagram.Error, titled with its source since a
+// formula has no title.
 func Process(ctx context.Context, tex string, options Options) (attachment.Attachment, error) {
 	browser, display, format, scale := options.Browser, options.Display, options.Output, options.Scale
 
@@ -84,28 +88,31 @@ func Process(ctx context.Context, tex string, options Options) (attachment.Attac
 		return attachment.Attachment{}, fmt.Errorf("unknown math output %q, expected %q or %q", format, imageformat.SVG, imageformat.PNG)
 	}
 
-	// Before the formula is typeset rather than after.
-	if format == imageformat.PNG && browser == nil {
-		return attachment.Attachment{}, chrome.ErrNoBrowser
-	}
-
 	scale, err := rendercheck.ScaleOrDefault("math", scale, defaultScale)
 	if err != nil {
 		return attachment.Attachment{}, err
 	}
 
+	// After the settings, which are the caller's to get right rather than the
+	// formula's, and before the formula is typeset.
+	if format == imageformat.PNG && browser == nil {
+		return attachment.Attachment{}, diagram.Wrap(ctx, diagram.Math, tex, diagram.KindEngine, chrome.ErrNoBrowser)
+	}
+
 	svg, err := mathjax.RenderWithOptions(tex, displayOptions(display))
 	if err != nil {
-		return attachment.Attachment{}, fmt.Errorf("unable to render formula %q: %w", tex, err)
+		return attachment.Attachment{}, diagram.Wrap(ctx, diagram.Math, tex, diagram.KindInvalid,
+			fmt.Errorf("unable to render formula %q: %w", tex, err))
 	}
 
 	if message := svgError.FindStringSubmatch(svg); message != nil {
-		return attachment.Attachment{}, fmt.Errorf("unable to render formula %q: %s", tex, html.UnescapeString(message[1]))
+		return attachment.Attachment{}, diagram.Wrap(ctx, diagram.Math, tex, diagram.KindInvalid,
+			fmt.Errorf("unable to render formula %q: %s", tex, html.UnescapeString(message[1])))
 	}
 
 	width, height, err := sizeInPixels(svg)
 	if err != nil {
-		return attachment.Attachment{}, err
+		return attachment.Attachment{}, diagram.Wrap(ctx, diagram.Math, tex, diagram.KindEngine, err)
 	}
 
 	// Everything that changes the bytes has to change the name, or a document
@@ -128,7 +135,13 @@ func Process(ctx context.Context, tex string, options Options) (attachment.Attac
 	if format == imageformat.PNG {
 		contents, err = rasterise(ctx, browser, svg, width, height, scale)
 		if err != nil {
-			return attachment.Attachment{}, fmt.Errorf("unable to rasterise formula %q: %w", tex, err)
+			kind, ok := chrome.FailureKind(err)
+			if !ok {
+				kind = diagram.KindEngine
+			}
+
+			return attachment.Attachment{}, diagram.Wrap(ctx, diagram.Math, tex, kind,
+				fmt.Errorf("unable to rasterise formula %q: %w", tex, err))
 		}
 	}
 

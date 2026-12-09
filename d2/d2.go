@@ -27,6 +27,7 @@ import (
 
 	"github.com/kovetskiy/mark/v17/attachment"
 	"github.com/kovetskiy/mark/v17/chrome"
+	"github.com/kovetskiy/mark/v17/diagram"
 	"github.com/kovetskiy/mark/v17/imageformat"
 	"github.com/kovetskiy/mark/v17/internal/fspath"
 	"github.com/kovetskiy/mark/v17/internal/logctx"
@@ -48,6 +49,33 @@ import (
 // ErrUnsafeDiagram is returned for a diagram that would do something when it is
 // rendered or opened, rather than depict something.
 var ErrUnsafeDiagram = errors.New("diagram is not safe to publish")
+
+// errNoDocument refuses a file named by a diagram that has no document on
+// disk for the name to be relative to.
+var errNoDocument = errors.New("needs the document it was written in to be a file on disk")
+
+// errRemoteOff refuses a URL a diagram names without --d2-bundle-remote.
+var errRemoteOff = errors.New("fetching what a diagram names is off by default")
+
+// missingFile is a file the diagram names that is not there, as opposed to
+// one missing from the machine, such as the browser's own executable.
+type missingFile struct{ error }
+
+func (m missingFile) Unwrap() error { return m.error }
+
+// named marks err as a file the diagram named not being there.
+func named(err error) error {
+	if errors.Is(err, fs.ErrNotExist) {
+		return missingFile{err}
+	}
+
+	return err
+}
+
+// fetchFailure is a remote image the diagram names that could not be had.
+type fetchFailure struct{ error }
+
+func (f fetchFailure) Unwrap() error { return f.error }
 
 var renderTimeout = 120 * time.Second
 
@@ -212,7 +240,7 @@ type Options struct {
 }
 
 // Render draws a diagram as an attachment named after title, or after its
-// checksum when title is empty.
+// checksum when title is empty. A diagram that fails is a *diagram.Error.
 func Render(ctx context.Context, title string, d2Diagram []byte, options Options) (attachment.Attachment, error) {
 	if err := ValidateLayout(options.Layout); err != nil {
 		return attachment.Attachment{}, err
@@ -226,12 +254,60 @@ func Render(ctx context.Context, title string, d2Diagram []byte, options Options
 
 	switch options.Output {
 	case imageformat.PNG, "":
-		return renderPNGAttachment(ctx, title, d2Diagram, options)
+		rendered, err := renderPNGAttachment(ctx, title, d2Diagram, options)
+		return rendered, classify(ctx, title, err)
 	case imageformat.SVG:
-		return renderSVGAttachment(ctx, title, d2Diagram, options)
+		rendered, err := renderSVGAttachment(ctx, title, d2Diagram, options)
+		return rendered, classify(ctx, title, err)
 	default:
 		return attachment.Attachment{}, fmt.Errorf("unknown d2 output %q: expected png or svg", options.Output)
 	}
+}
+
+// classify is err as the diagram's failure, by what the diagram did and then
+// by what the browser says.
+func classify(ctx context.Context, title string, err error) error {
+	if err == nil {
+		return nil
+	}
+
+	var (
+		refusedImport importError
+		missing       missingFile
+		fetch         fetchFailure
+	)
+
+	kind := diagram.KindEngine
+
+	switch {
+	// Before importError, which carries these too.
+	case errors.As(err, &missing), errors.Is(err, errNoDocument):
+		kind = diagram.KindInvalid
+
+	case errors.Is(err, ErrUnsafeDiagram), errors.As(err, &refusedImport),
+		errors.Is(err, attachment.ErrOutsideProject), errors.Is(err, errRemoteOff):
+		kind = diagram.KindUnsafe
+
+	case isParseError(err):
+		kind = diagram.KindInvalid
+
+	default:
+		if browserKind, ok := chrome.FailureKind(err); ok {
+			kind = browserKind
+		} else if errors.As(err, &fetch) {
+			kind = diagram.KindRefused
+		}
+	}
+
+	return diagram.Wrap(ctx, diagram.D2, title, kind, err)
+}
+
+// isParseError reports whether d2 refused the diagram's source. Its compiler
+// reports what it cannot compile in the same type as what it cannot parse.
+func isParseError(err error) bool {
+	var parsed *d2parser.ParseError
+
+	return errors.As(err, &parsed)
 }
 
 // renderPNGAttachment draws a diagram as a PNG, rasterised in options.Browser.
@@ -427,8 +503,8 @@ func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, op
 type importFS struct {
 	doc document
 
-	// refused is the first import turned down, kept because d2 passes on
-	// only its message.
+	// refused is the first import turned down or not found, kept because
+	// d2 passes on only its message.
 	refused error
 
 	// read is every file imported, each named and in the order d2 asked for
@@ -441,6 +517,7 @@ type importFS struct {
 func (f *importFS) Open(name string) (fs.File, error) {
 	// d2 names the import in its own message, which is all it passes on.
 	if err := f.doc.check(name); err != nil {
+		err = named(err)
 		if f.refused == nil {
 			f.refused = err
 		}
@@ -450,7 +527,8 @@ func (f *importFS) Open(name string) (fs.File, error) {
 
 	content, err := f.doc.read(name)
 	if err != nil {
-		if f.refused == nil && errors.Is(err, attachment.ErrOutsideProject) {
+		err = named(err)
+		if f.refused == nil && (errors.Is(err, attachment.ErrOutsideProject) || errors.Is(err, fs.ErrNotExist)) {
 			f.refused = err
 		}
 
@@ -459,7 +537,7 @@ func (f *importFS) Open(name string) (fs.File, error) {
 
 	info, err := f.doc.root.Stat(f.doc.join(name))
 	if err != nil {
-		return nil, err
+		return nil, named(err)
 	}
 
 	f.read = appendRead(f.read, name, content)
@@ -498,7 +576,7 @@ func (d document) inFS() bool {
 // what the diagram did with it.
 func (d document) check(name string) error {
 	if d.path == "" || d.path == "-" {
-		return errors.New("needs the document it was written in to be a file on disk")
+		return errNoDocument
 	}
 
 	return d.root.CheckReadable(filepath.Dir(d.path), name)
@@ -539,7 +617,7 @@ func bundleLocal(doc document, svg []byte) (out, read []byte, err error) {
 
 		content, readErr := doc.read(href)
 		if readErr != nil {
-			err = fmt.Errorf("references %q: %w", href, readErr)
+			err = fmt.Errorf("references %q: %w", href, named(readErr))
 			return match
 		}
 
@@ -637,7 +715,7 @@ func references(svg []byte, doc document, bundleRemote bool) (local, remote bool
 		}
 
 		if err := doc.check(href); err != nil {
-			return false, false, fmt.Errorf("references %q: %w", href, err)
+			return false, false, fmt.Errorf("references %q: %w", href, named(err))
 		}
 
 		local = true
@@ -671,7 +749,7 @@ func remoteReferences(svg []byte, bundleRemote bool) (remote bool, err error) {
 func fetchRemoteImages(ctx context.Context, svg []byte) ([]byte, error) {
 	out, err := bundleRemoteImages(ctx, svg)
 	if err != nil {
-		return nil, err
+		return nil, fetchFailure{err}
 	}
 
 	if err := checkDrawingIsSafe(out); err != nil {
@@ -713,9 +791,8 @@ func checkRemote(href string, bundleRemote bool) error {
 	}
 
 	return fmt.Errorf(
-		"references %q, and fetching what a diagram names is off by default: "+
-			"pass --d2-bundle-remote for documents whose diagrams you trust",
-		href,
+		"references %q, and %w: pass --d2-bundle-remote for documents whose diagrams you trust",
+		href, errRemoteOff,
 	)
 }
 

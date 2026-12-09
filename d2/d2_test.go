@@ -31,7 +31,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var diagram string = `d2
+var exampleDiagram string = `d2
 vars: {
   d2-config: {
     layout-engine: elk
@@ -92,7 +92,7 @@ func TestExtractD2Image(t *testing.T) {
 		want     attachment.Attachment
 		wantErr  assert.ErrorAssertionFunc
 	}{
-		{"example", []byte(diagram), 1.0, attachment.Attachment{
+		{"example", []byte(exampleDiagram), 1.0, attachment.Attachment{
 			// This is only the PNG Magic Header
 			FileBytes: []byte{0x89, 0x50, 0x4e, 0x47, 0xd, 0xa, 0x1a, 0xa},
 			Filename:  "example.png",
@@ -103,7 +103,7 @@ func TestExtractD2Image(t *testing.T) {
 		},
 			assert.NoError},
 		// Zero is the default scale, 1: the same checksum as "example".
-		{"zero-scale", []byte(diagram), 0, attachment.Attachment{
+		{"zero-scale", []byte(exampleDiagram), 0, attachment.Attachment{
 			FileBytes: []byte{0x89, 0x50, 0x4e, 0x47, 0xd, 0xa, 0x1a, 0xa},
 			Filename:  "zero-scale.png",
 			Name:      "zero-scale",
@@ -140,7 +140,7 @@ func TestExtractD2Image(t *testing.T) {
 // TestRenderSVG covers the other thing a diagram can be published as: the
 // drawing itself rather than a picture of it.
 func TestRenderSVG(t *testing.T) {
-	got, err := Render(context.Background(), "example", []byte(diagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
+	got, err := Render(context.Background(), "example", []byte(exampleDiagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
 	require.NoError(t, err)
 
 	assert.Equal(t, "example.svg", got.Filename)
@@ -163,10 +163,10 @@ func TestRenderSVG(t *testing.T) {
 // checksum that identifies it do not move; the size the page displays it at
 // does.
 func TestRenderSVGScalesWhatThePageShowsAndNotTheFile(t *testing.T) {
-	plain, err := Render(context.Background(), "example", []byte(diagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
+	plain, err := Render(context.Background(), "example", []byte(exampleDiagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
 	require.NoError(t, err)
 
-	scaled, err := Render(context.Background(), "example", []byte(diagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 2.0})
+	scaled, err := Render(context.Background(), "example", []byte(exampleDiagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 2.0})
 	require.NoError(t, err)
 
 	assert.Equal(t, plain.Checksum, scaled.Checksum, "the drawing did not change")
@@ -185,7 +185,7 @@ func TestRenderSVGScalesWhatThePageShowsAndNotTheFile(t *testing.T) {
 // Render gets an error rather than a picture of no size.
 func TestRenderRefusesWhatIsNotAScale(t *testing.T) {
 	for _, scale := range []float64{-1, math.NaN(), math.Inf(1)} {
-		_, err := Render(context.Background(), "example", []byte(diagram), Options{Output: imageformat.SVG, Scale: scale})
+		_, err := Render(context.Background(), "example", []byte(exampleDiagram), Options{Output: imageformat.SVG, Scale: scale})
 		require.Error(t, err, "a scale of %v is not one", scale)
 	}
 }
@@ -193,10 +193,10 @@ func TestRenderRefusesWhatIsNotAScale(t *testing.T) {
 // TestRenderSVGAndPNGAreDifferentAttachments pins that publishing the same
 // diagram both ways cannot be mistaken for publishing it once.
 func TestRenderSVGAndPNGAreDifferentAttachments(t *testing.T) {
-	svg, err := Render(context.Background(), "example", []byte(diagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
+	svg, err := Render(context.Background(), "example", []byte(exampleDiagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
 	require.NoError(t, err)
 
-	png, err := Render(context.Background(), "example", []byte(diagram), Options{Browser: browser, Scale: 1.0})
+	png, err := Render(context.Background(), "example", []byte(exampleDiagram), Options{Browser: browser, Scale: 1.0})
 	require.NoError(t, err)
 
 	assert.NotEqual(t, svg.Checksum, png.Checksum)
@@ -456,7 +456,7 @@ func TestRenderSVGWillNotReadOutsideTheProject(t *testing.T) {
 // its filename with any "/" flattened, so the file has to be uploaded under
 // that name too, or a diagram titled Auth/Login is a broken image.
 func TestRenderFlattensASlashInTheTitle(t *testing.T) {
-	got, err := Render(context.Background(), "Auth/Login", []byte(diagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
+	got, err := Render(context.Background(), "Auth/Login", []byte(exampleDiagram), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
 	require.NoError(t, err)
 
 	assert.Equal(t, "Auth_Login.svg", got.Filename)
@@ -469,7 +469,7 @@ func TestRenderWithoutABrowser(t *testing.T) {
 }
 
 func TestRenderRefusesAnUnknownFormat(t *testing.T) {
-	_, err := Render(t.Context(), "gif", []byte("a -> b"), Options{Output: "gif"})
+	_, err := Render(t.Context(), "gif", []byte("a -> b"), Options{Output: "gif", Scale: 1})
 	require.ErrorContains(t, err, `unknown d2 output "gif"`)
 }
 

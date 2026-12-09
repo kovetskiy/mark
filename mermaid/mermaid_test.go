@@ -14,7 +14,9 @@ import (
 	mermaid "github.com/dreampuf/mermaid.go"
 	"github.com/kovetskiy/mark/v17/attachment"
 	"github.com/kovetskiy/mark/v17/chrome"
+	"github.com/kovetskiy/mark/v17/diagram"
 	"github.com/kovetskiy/mark/v17/imageformat"
+	"github.com/kovetskiy/mark/v17/internal/diagramtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -73,6 +75,7 @@ func TestInvalidDiagramKeepsEngine(t *testing.T) {
 	_, err = engine.Render(context.Background(), "invalid", []byte("this is not a mermaid diagram"), Options{Scale: 1.0})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, mermaid.ErrRenderException)
+	diagramtest.RequireKind(t, err, diagram.Mermaid, "invalid", diagram.KindInvalid)
 
 	after, err := engine.renderers().Get(t.Context())
 	require.NoError(t, err)
@@ -138,6 +141,7 @@ func TestOversizedPNGIsRefusedAndKeepsEngine(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, chrome.ErrRasterRefused)
 	assert.Contains(t, err.Error(), "lower the scale")
+	diagramtest.RequireKind(t, err, diagram.Mermaid, "huge", diagram.KindRefused)
 
 	after, err := engine.renderers().Get(t.Context())
 	require.NoError(t, err)
@@ -169,10 +173,12 @@ func TestScaleRefusesWhatIsNotAScale(t *testing.T) {
 		_, err := engine.Render(context.Background(), "png", []byte("graph TD;\n A-->B;"), Options{Scale: scale})
 		require.Error(t, err, "a scale of %v is not one", scale)
 		assert.Contains(t, err.Error(), "invalid mermaid scale")
+		diagramtest.RequireNoFailure(t, err)
 
 		_, err = engine.Render(context.Background(), "svg", []byte("graph TD;\n A-->B;"), Options{Output: imageformat.SVG, Scale: scale})
 		require.Error(t, err, "a scale of %v is not one for an SVG either", scale)
 		assert.Contains(t, err.Error(), "invalid mermaid scale")
+		diagramtest.RequireNoFailure(t, err)
 	}
 }
 
@@ -195,6 +201,7 @@ func TestRenderTimeoutKeepsEngine(t *testing.T) {
 	_, err = engine.Render(context.Background(), "timeout", []byte("graph TD;\n A-->B;"), Options{Scale: 1.0})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	diagramtest.RequireKind(t, err, diagram.Mermaid, "timeout", diagram.KindTimeout)
 
 	renderTimeout = original
 	before.SetRenderTimeout(original)
@@ -218,6 +225,7 @@ func TestRenderStoppedByTheCallerKeepsEngine(t *testing.T) {
 	cancel()
 
 	_, err = engine.Render(ctx, "stopped", []byte("graph TD;\n A-->B;"), Options{})
+	diagramtest.RequireNoFailure(t, err)
 	require.ErrorIs(t, err, context.Canceled)
 
 	after, err := engine.renderers().Get(t.Context())
@@ -228,6 +236,7 @@ func TestRenderStoppedByTheCallerKeepsEngine(t *testing.T) {
 func TestRenderRefusesAnUnknownFormat(t *testing.T) {
 	_, err := engine.Render(t.Context(), "gif", []byte("graph TD;\n A-->B;"), Options{Output: "gif"})
 	require.ErrorContains(t, err, `unknown mermaid output "gif"`)
+	diagramtest.RequireNoFailure(t, err)
 }
 
 // TestRenderSVG covers the other thing a diagram can be published as:

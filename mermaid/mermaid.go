@@ -20,6 +20,7 @@ import (
 	mermaid "github.com/dreampuf/mermaid.go"
 	"github.com/kovetskiy/mark/v17/attachment"
 	"github.com/kovetskiy/mark/v17/chrome"
+	"github.com/kovetskiy/mark/v17/diagram"
 	"github.com/kovetskiy/mark/v17/imageformat"
 	"github.com/kovetskiy/mark/v17/internal/lazy"
 	"github.com/kovetskiy/mark/v17/internal/logctx"
@@ -337,14 +338,16 @@ func startMerman(life context.Context) (mermaid.Renderer, error) {
 // engine is kept when the render is cancelled or times out, since that aborts
 // only the render's own commands, and when the diagram is at fault. It is
 // discarded on a crash, or on a failure nothing explains.
+//
+// A failure is a *diagram.Error of the kind its case knows it to be.
 func (e *Engine) render(ctx context.Context, title string, once func(ctx context.Context, engine mermaid.Renderer) error) error {
-	if e == nil {
-		return ErrNoEngine
-	}
-
 	// Before an engine is started, which launches a browser.
 	if ctx.Err() != nil {
 		return fmt.Errorf("mermaid rendering stopped: %w", context.Cause(ctx))
+	}
+
+	if e == nil {
+		return diagram.Wrap(ctx, diagram.Mermaid, title, diagram.KindEngine, ErrNoEngine)
 	}
 
 	for attempt := 1; ; attempt++ {
@@ -354,7 +357,7 @@ func (e *Engine) render(ctx context.Context, title string, once func(ctx context
 				return fmt.Errorf("mermaid rendering stopped: %w", err)
 			}
 
-			return err
+			return diagram.Wrap(ctx, diagram.Mermaid, title, diagram.KindEngine, err)
 		}
 
 		// The context bounds the wait for a turn on the engine's page as well as
@@ -363,6 +366,8 @@ func (e *Engine) render(ctx context.Context, title string, once func(ctx context
 		renderCtx, cancel := context.WithTimeout(ctx, renderTimeout)
 		err = once(renderCtx, engine)
 		cancel()
+
+		kind, known := chrome.FailureKind(err)
 
 		switch {
 		case err == nil:
@@ -379,39 +384,42 @@ func (e *Engine) render(ctx context.Context, title string, once func(ctx context
 			// one failure a retry can fix.
 			err = e.renderers().Discard(engine, err)
 			if errors.Is(err, errClosed) || attempt >= renderAttempts {
-				return err
+				return diagram.Wrap(ctx, diagram.Mermaid, title, diagram.KindEngine, err)
 			}
 			logctx.From(ctx).Warn().Err(err).Msgf("Mermaid render engine died on %q, retrying with a new browser", title)
 
-		case errors.Is(err, chrome.ErrRasterRefused), errors.Is(err, chrome.ErrNetworkUnavailable):
+		case known && kind == diagram.KindRefused:
 			// Refused before the capture was asked for, so the browser never saw
 			// it and is kept; the same diagram would be refused again.
-			return err
+			return diagram.Wrap(ctx, diagram.Mermaid, title, kind, err)
 
 		case errors.Is(err, mermaid.ErrRenderException):
 			// The diagram is what failed, so the engine is still good and a
 			// retry would fail identically. mermaid.go keeps chrome's
 			// *runtime.ExceptionDetails in the chain, so the message already
 			// names the mermaid parse error.
-			return fmt.Errorf("invalid mermaid diagram: %w", err)
+			return diagram.Wrap(ctx, diagram.Mermaid, title, diagram.KindInvalid,
+				fmt.Errorf("invalid mermaid diagram: %w", err))
 
 		case errors.Is(err, context.DeadlineExceeded):
 			// Cancelling a render only aborts its in-flight commands, so the
 			// engine stays usable and is kept for the next diagram. Retrying is
 			// not worth another renderTimeout on a diagram that has already
-			// shown it does not settle.
-			return fmt.Errorf("mermaid rendering timed out after %v: %w", renderTimeout, err)
+			// shown it does not settle. ctx has not ended, so the deadline is
+			// this diagram's own.
+			return diagram.Wrap(ctx, diagram.Mermaid, title, diagram.KindTimeout,
+				fmt.Errorf("mermaid rendering timed out after %v: %w", renderTimeout, err))
 
 		default:
 			// An unclassified failure says nothing about whether the browser
 			// survived it, so it is discarded: starting the next diagram over is
 			// cheap next to producing a page with a diagram missing from it.
-			return e.renderers().Discard(engine, err)
+			return diagram.Wrap(ctx, diagram.Mermaid, title, diagram.KindEngine, e.renderers().Discard(engine, err))
 		}
 	}
 }
 
-func (e *Engine) renderPNG(ctx context.Context, title, diagram string, scale float64) ([]byte, *mermaid.BoxModel, error) {
+func (e *Engine) renderPNG(ctx context.Context, title, source string, scale float64) ([]byte, *mermaid.BoxModel, error) {
 	var (
 		pngBytes []byte
 		boxModel *mermaid.BoxModel
@@ -430,7 +438,7 @@ func (e *Engine) renderPNG(ctx context.Context, title, diagram string, scale flo
 		// Only for the browser engine: merman draws a PNG without one, so there
 		// is no browser for the capture to take down.
 		if _, inBrowser := engine.(*browserEngine); inBrowser {
-			svg, err := engine.RenderContext(ctx, diagram)
+			svg, err := engine.RenderContext(ctx, source)
 			if err != nil {
 				return err
 			}
@@ -450,32 +458,32 @@ func (e *Engine) renderPNG(ctx context.Context, title, diagram string, scale flo
 		}
 
 		var err error
-		pngBytes, boxModel, err = engine.RenderAsScaledPngContext(ctx, diagram, scale)
+		pngBytes, boxModel, err = engine.RenderAsScaledPngContext(ctx, source, scale)
 
 		return err
 	})
 
-	return pngBytes, boxModel, explainRemoteImage(diagram, err)
+	return pngBytes, boxModel, explainRemoteImage(ctx, title, source, err)
 }
 
 // renderSVG renders one diagram as the SVG the browser drew, rather than a
 // picture of it. bundle keeps the diagram's own source in the SVG's <desc>
 // element, which is what makes the drawing editable again from the attachment.
-func (e *Engine) renderSVG(ctx context.Context, title, diagram string, bundle bool) (string, error) {
+func (e *Engine) renderSVG(ctx context.Context, title, source string, bundle bool) (string, error) {
 	var svg string
 
 	err := e.render(ctx, title, func(ctx context.Context, engine mermaid.Renderer) error {
 		var err error
 		if bundle {
-			svg, err = engine.RenderContext(ctx, diagram, mermaid.WithBundle())
+			svg, err = engine.RenderContext(ctx, source, mermaid.WithBundle())
 		} else {
-			svg, err = engine.RenderContext(ctx, diagram)
+			svg, err = engine.RenderContext(ctx, source)
 		}
 
 		return err
 	})
 
-	return svg, explainRemoteImage(diagram, err)
+	return svg, explainRemoteImage(ctx, title, source, err)
 }
 
 // remoteImageShape finds the URL an image shape names with img:.
@@ -526,18 +534,22 @@ func remoteImageError(url, advice string, cause error) error {
 
 // explainRemoteImage says why a diagram naming a remote image failed to draw.
 // mermaid.js reports an image shape whose image did not load only as an
-// EncodingError, one that "cannot be decoded".
-func explainRemoteImage(diagram string, err error) error {
-	if !errors.Is(err, mermaid.ErrRenderException) || !strings.Contains(err.Error(), "EncodingError") {
+// EncodingError, one that "cannot be decoded", which looks like an invalid
+// diagram.
+func explainRemoteImage(ctx context.Context, title, source string, err error) error {
+	var failed *diagram.Error
+	if !errors.As(err, &failed) || !errors.Is(err, mermaid.ErrRenderException) ||
+		!strings.Contains(err.Error(), "EncodingError") {
 		return err
 	}
 
-	match := remoteImageShape.FindStringSubmatch(diagram)
+	match := remoteImageShape.FindStringSubmatch(source)
 	if match == nil {
 		return err
 	}
 
-	return remoteImageError(match[1], "give the image as a data: URL instead", err)
+	return diagram.Wrap(ctx, diagram.Mermaid, title, diagram.KindRefused,
+		remoteImageError(match[1], "give the image as a data: URL instead", failed.Err))
 }
 
 // checkPNGBounds refuses a diagram whose PNG at scale would be larger than a
@@ -570,13 +582,13 @@ type Options struct {
 
 // Render draws a diagram as an attachment named after title, or after its
 // checksum when title is empty. An SVG is one file at every zoom, and text
-// that stays text.
-func (e *Engine) Render(ctx context.Context, title string, diagram []byte, options Options) (attachment.Attachment, error) {
+// that stays text. A diagram that fails is a *diagram.Error.
+func (e *Engine) Render(ctx context.Context, title string, source []byte, options Options) (attachment.Attachment, error) {
 	switch options.Output {
 	case imageformat.PNG, "":
-		return e.renderPNGAttachment(ctx, title, diagram, options.Scale)
+		return e.renderPNGAttachment(ctx, title, source, options.Scale)
 	case imageformat.SVG:
-		return e.renderSVGAttachment(ctx, title, diagram, options.Bundle, options.Scale)
+		return e.renderSVGAttachment(ctx, title, source, options.Bundle, options.Scale)
 	default:
 		return attachment.Attachment{}, fmt.Errorf("unknown mermaid output %q: expected png or svg", options.Output)
 	}
