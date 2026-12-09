@@ -10,7 +10,7 @@ require (
 	github.com/d2lang/d2 v0.11.0
 	github.com/d2lang/mathjax-go v0.1.2
 	github.com/d2lang/util-go v0.2.0
-	github.com/dreampuf/mermaid.go v0.7.2
+	github.com/dreampuf/mermaid.go v0.7.3
 	github.com/rs/zerolog v1.35.1
 	github.com/stretchr/testify v1.12.1
 	github.com/urfave/cli-altsrc/v3 v3.1.0
