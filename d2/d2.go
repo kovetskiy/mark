@@ -58,31 +58,25 @@ var renderTimeout = 120 * time.Second
 // was laid out, with this much added on every side.
 const diagramPad = 5
 
-// layoutFromEnv is the layout engine D2_LAYOUT names, or nil when it is unset.
-// As d2's own command line does, a name given here is used for every diagram
-// and overrides the one its vars.d2-config.layout-engine gives; unset, each
-// diagram's own choice stands, and dagre is the default.
-func layoutFromEnv() *string {
-	engine := os.Getenv("D2_LAYOUT")
-	if engine == "" {
+// layouts are the engines a diagram can be laid out with, by lower-case name:
+// dagre, d2's default, and TALA.
+var layouts = map[string]d2graph.LayoutGraph{
+	"dagre": d2dagrelayout.DefaultLayout,
+	"tala":  d2talalayout.DefaultLayout,
+}
+
+// ValidateLayout refuses an engine, named in any case, that is not one of
+// layouts. Empty is each diagram's own choice, and passes.
+func ValidateLayout(engine string) error {
+	if _, ok := layouts[strings.ToLower(engine)]; ok || engine == "" {
 		return nil
 	}
-	return &engine
+
+	return fmt.Errorf("unknown d2 layout engine %q: expected dagre or tala", engine)
 }
 
-// layoutResolver gives the engine a diagram names. TALA is the one engine
-// besides dagre that is built in here; any other name keeps the dagre layout
-// it has always had, rather than refusing diagrams that name an engine not
-// built in.
-func layoutResolver(engine string) (d2graph.LayoutGraph, error) {
-	if strings.EqualFold(engine, "tala") {
-		return d2talalayout.DefaultLayout, nil
-	}
-	return d2dagrelayout.DefaultLayout, nil
-}
-
-// routerResolver gives TALA its own edge router, as d2 does; the other engines
-// keep the default.
+// routerResolver gives TALA its own edge router, as d2 does; dagre keeps the
+// default.
 func routerResolver(engine string) (d2graph.RouteEdges, error) {
 	if strings.EqualFold(engine, "tala") {
 		return d2talalayout.RouteEdges, nil
@@ -99,40 +93,58 @@ func routerResolver(engine string) (d2graph.RouteEdges, error) {
 // mermaid has to do exactly that, since its diagrams are drawn by a browser
 // rather than by a library that will say.
 //
-// imports is what the diagram's imports are read through.
-func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS) (out []byte, width, height int, err error) {
+// imports is what the diagram's imports are read through. layout, when not
+// empty, is the engine every diagram is laid out with, in place of the one its
+// vars.d2-config.layout-engine names; dagre is the default. engine is the one
+// it was laid out with, in lower case, or empty when nothing was.
+func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS, layout string) (out []byte, width, height int, engine string, err error) {
 	ruler, err := textmeasure.NewRuler()
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, "", err
 	}
 	renderOpts := &d2svg.RenderOpts{
 		Pad:     go2.Pointer(int64(diagramPad)),
 		ThemeID: &d2themescatalog.GrapeSoda.ID,
 	}
 	compileOpts := &d2lib.CompileOptions{
-		LayoutResolver: layoutResolver,
+		// A diagram naming an engine mark lacks, such as elk, is laid out by
+		// dagre rather than refused, so that one written for d2's own command
+		// line still publishes.
+		LayoutResolver: func(name string) (d2graph.LayoutGraph, error) {
+			if layout, ok := layouts[strings.ToLower(name)]; ok {
+				engine = strings.ToLower(name)
+				return layout, nil
+			}
+			if engine == "" {
+				logctx.From(ctx).Warn().Msgf("d2 layout engine %q is not one mark has (dagre or tala); laying the diagram out with dagre", name)
+			}
+			engine = "dagre"
+			return d2dagrelayout.DefaultLayout, nil
+		},
 		RouterResolver: routerResolver,
-		Layout:         layoutFromEnv(),
 		Ruler:          ruler,
 		FS:             imports,
+	}
+	if layout != "" {
+		compileOpts.Layout = &layout
 	}
 
 	diagram, _, err := d2lib.Compile(ctx, string(d2Diagram), compileOpts, renderOpts)
 	if err != nil {
 		if imports.refused != nil {
-			return nil, 0, 0, importError{err: err, refused: imports.refused}
+			return nil, 0, 0, "", importError{err: err, refused: imports.refused}
 		}
 
 		if unsafeLink(err) {
-			return nil, 0, 0, fmt.Errorf("%w: %w", ErrUnsafeDiagram, err)
+			return nil, 0, 0, "", fmt.Errorf("%w: %w", ErrUnsafeDiagram, err)
 		}
 
-		return nil, 0, 0, err
+		return nil, 0, 0, "", err
 	}
 
 	out, err = d2svg.Render(diagram, renderOpts)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, "", err
 	}
 
 	// Before anything is done with the drawing, because both things done with
@@ -141,7 +153,7 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS) (out []
 	// publishing -- in a browser started with --no-sandbox. The SVG is uploaded
 	// whole, so the same thing is served to whoever opens the page.
 	if err := checkDrawingIsSafe(out); err != nil {
-		return nil, 0, 0, err
+		return nil, 0, 0, "", err
 	}
 
 	topLeft, bottomRight := diagram.BoundingBox()
@@ -155,7 +167,7 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS) (out []
 		height = int(math.Round(float64(height) * *renderOpts.Scale))
 	}
 
-	return out, width, height, nil
+	return out, width, height, engine, nil
 }
 
 // Options say how Render draws a diagram.
@@ -185,23 +197,33 @@ type Options struct {
 	// are otherwise refused: an SVG carries them, and a PNG is drawn by a
 	// browser that loads nothing from the network.
 	BundleRemote bool
+
+	// Layout, when not empty, is the engine every diagram is laid out with,
+	// dagre or tala in any case, in place of the one a diagram's
+	// vars.d2-config.layout-engine names. Empty, that one stands, and dagre
+	// is the default.
+	Layout string
 }
 
 // Render draws a diagram as an attachment named after title, or after its
 // checksum when title is empty.
 func Render(ctx context.Context, title string, d2Diagram []byte, options Options) (attachment.Attachment, error) {
+	if err := ValidateLayout(options.Layout); err != nil {
+		return attachment.Attachment{}, err
+	}
+
 	switch options.Output {
 	case imageformat.PNG, "":
-		return renderPNGAttachment(ctx, options.Browser, title, d2Diagram, options.document(), options.Scale, options.BundleRemote)
+		return renderPNGAttachment(ctx, options.Browser, title, d2Diagram, options.document(), options.Scale, options.BundleRemote, options.Layout)
 	case imageformat.SVG:
-		return renderSVGAttachment(ctx, title, d2Diagram, options.document(), options.Scale, options.BundleRemote)
+		return renderSVGAttachment(ctx, title, d2Diagram, options.document(), options.Scale, options.BundleRemote, options.Layout)
 	default:
 		return attachment.Attachment{}, fmt.Errorf("unknown d2 output %q: expected png or svg", options.Output)
 	}
 }
 
 // renderPNGAttachment draws a diagram as a PNG, rasterised in browser.
-func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title string, d2Diagram []byte, doc document, scale float64, bundleRemote bool) (attachment.Attachment, error) {
+func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title string, d2Diagram []byte, doc document, scale float64, bundleRemote bool, layout string) (attachment.Attachment, error) {
 	// Before the layout, which can take seconds, rather than after it.
 	if browser == nil {
 		return attachment.Attachment{}, chrome.ErrNoBrowser
@@ -215,7 +237,7 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 
 	imports := &importFS{doc: doc}
 
-	out, _, _, err := renderSVG(layoutCtx, d2Diagram, imports)
+	out, _, _, engine, err := renderSVG(layoutCtx, d2Diagram, imports, layout)
 	if err != nil {
 		return attachment.Attachment{}, err
 	}
@@ -265,11 +287,11 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 	// there is one the drawing that carries it is part of what identifies the
 	// PNG too. So is every local image inlined from the document's fs.FS.
 	identity := []io.Reader{bytes.NewReader(d2Diagram), bytes.NewReader(scaleAsBytes), bytes.NewReader(imports.read), bytes.NewReader(images)}
-	// D2_LAYOUT can change the engine without the source changing, so when it is
-	// set the engine it names is part of what identifies the PNG. Unset, the
-	// checksum is what it was.
-	if layout := layoutFromEnv(); layout != nil {
-		identity = append(identity, strings.NewReader("layout:"+*layout))
+	// The engine changes the drawing, and --d2-layout changes it without the
+	// source changing, so an engine other than dagre, the default, is part of
+	// what identifies the PNG.
+	if engine != "" && engine != "dagre" {
+		identity = append(identity, strings.NewReader("layout:"+engine))
 	}
 	if remote {
 		identity = append(identity, bytes.NewReader(out))
@@ -307,12 +329,12 @@ func renderPNGAttachment(ctx context.Context, browser *chrome.Browser, title str
 // scale multiplies the size the page displays it at. The file itself is the
 // same drawing whatever that is, so unlike the PNG's the scale is not part of
 // what identifies the attachment.
-func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, doc document, scale float64, bundleRemote bool) (attachment.Attachment, error) {
+func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, doc document, scale float64, bundleRemote bool, layout string) (attachment.Attachment, error) {
 	ctx, cancel := context.WithTimeout(ctx, renderTimeout)
 	ctx = d2log.WithDefault(ctx)
 	defer cancel()
 
-	out, width, height, err := renderSVG(ctx, d2Diagram, &importFS{doc: doc})
+	out, width, height, _, err := renderSVG(ctx, d2Diagram, &importFS{doc: doc}, layout)
 	if err != nil {
 		return attachment.Attachment{}, err
 	}

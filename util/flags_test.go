@@ -372,6 +372,18 @@ func TestImageAlignIsCheckedBeforeAnythingIsCreated(t *testing.T) {
 	assert.Contains(t, err.Error(), "center")
 }
 
+func TestD2LayoutRefusesAnEngineMarkLacks(t *testing.T) {
+	cmd := &cli.Command{Flags: publishFlags(newConfigFile(new(string)))}
+	_, err := checkPublishFlags(mustParseArgs(t, cmd, "mark", "--d2-layout", "elk"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "--d2-layout")
+
+	for _, layout := range []string{"dagre", "tala", "TALA"} {
+		_, err = checkPublishFlags(mustParseArgs(t, cmd, "mark", "--d2-layout", layout))
+		require.NoError(t, err, layout)
+	}
+}
+
 func TestImageMaxWidthRefusesANegativeWidth(t *testing.T) {
 	cmd := &cli.Command{Flags: publishFlags(newConfigFile(new(string)))}
 	_, err := checkPublishFlags(mustParseArgs(t, cmd, "mark", "--image-max-width", "-5"))

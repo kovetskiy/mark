@@ -43,6 +43,9 @@ type Options struct {
 	// D2BundleRemote allows a diagram to have mark fetch a URL it names and
 	// publish what comes back inside the drawing.
 	D2BundleRemote bool
+	// D2Layout, when not empty, is the engine every d2 diagram is laid out
+	// with, dagre or tala, in place of the one it names itself.
+	D2Layout string
 	// MathOutput is the image a formula is published as, PNG (the default)
 	// or SVG. MathScale multiplies the pixels of a PNG one, and is ignored
 	// for SVG.
@@ -119,6 +122,7 @@ func (o Options) diagramConfig() crenderer.DiagramConfig {
 		D2Output:       o.D2Output,
 		D2Scale:        o.D2Scale,
 		D2BundleRemote: o.D2BundleRemote,
+		D2Layout:       o.D2Layout,
 	}
 }
 

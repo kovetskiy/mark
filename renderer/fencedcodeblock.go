@@ -57,6 +57,9 @@ type DiagramConfig struct {
 	D2Output       imageformat.Format
 	D2Scale        float64
 	D2BundleRemote bool
+	// D2Layout, when not empty, is the engine every diagram is laid out with,
+	// in place of the one it names itself; see d2.Options.Layout.
+	D2Layout string
 }
 
 type ConfluenceFencedCodeBlockRenderer struct {
@@ -172,6 +175,7 @@ func (r *ConfluenceFencedCodeBlockRenderer) renderFencedCodeBlock(writer util.Bu
 			InputPath:    r.Path,
 			Root:         r.Root,
 			BundleRemote: r.Diagrams.D2BundleRemote,
+			Layout:       r.Diagrams.D2Layout,
 		})
 		if err != nil {
 			line, col := GetLineCol(source, node.Pos())

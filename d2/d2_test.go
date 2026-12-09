@@ -540,31 +540,42 @@ func TestRenderPNGChecksumCoversImports(t *testing.T) {
 	assert.Equal(t, want, plain.Checksum)
 }
 
-// TestRenderPNGChecksumCoversTheLayoutEngine: D2_LAYOUT can change the engine
-// without the source changing, so a PNG drawn under it has a checksum that
-// names the engine, and one drawn under another engine has a different one.
-// Unset, the checksum is the one a diagram always had.
+// TestRenderPNGChecksumCoversTheLayoutEngine: the engine changes the drawing,
+// and Layout changes it without the source changing, so a PNG laid out by an
+// engine other than dagre has a checksum that names it. Dagre, the default,
+// adds nothing, and lays out a diagram naming an engine mark lacks.
 func TestRenderPNGChecksumCoversTheLayoutEngine(t *testing.T) {
 	const source = "a -> b -> c\nb -> d\n"
-	options := Options{Output: imageformat.PNG, Browser: browser, InputPath: "-", Scale: 1.0}
 	scaleAsBytes := binary.LittleEndian.AppendUint64(nil, math.Float64bits(1.0))
+	checksum := func(t *testing.T, src, layout string) string {
+		t.Helper()
+		got, err := Render(context.Background(), "layout", []byte(src),
+			Options{Output: imageformat.PNG, Browser: browser, InputPath: "-", Scale: 1.0, Layout: layout})
+		require.NoError(t, err)
+		return got.Checksum
+	}
+	want := func(t *testing.T, parts ...string) string {
+		t.Helper()
+		identity := slices.Concat([]byte(parts[0]), scaleAsBytes)
+		for _, part := range parts[1:] {
+			identity = append(identity, part...)
+		}
+		sum, err := attachment.GetChecksum(bytes.NewReader(identity))
+		require.NoError(t, err)
+		return sum
+	}
 
-	t.Setenv("D2_LAYOUT", "")
-	unset, err := Render(context.Background(), "layout", []byte(source), options)
-	require.NoError(t, err)
+	assert.Equal(t, want(t, source), checksum(t, source, ""), "dagre adds nothing to the checksum")
+	assert.Equal(t, want(t, source), checksum(t, source, "dagre"))
+	assert.Equal(t, want(t, source, "layout:tala"), checksum(t, source, "tala"))
+	assert.Equal(t, want(t, source, "layout:tala"), checksum(t, source, "TALA"), "the engine is named without regard to case")
 
-	want, err := attachment.GetChecksum(bytes.NewReader(slices.Concat([]byte(source), scaleAsBytes)))
-	require.NoError(t, err)
-	assert.Equal(t, want, unset.Checksum, "unset D2_LAYOUT keeps the checksum it always had")
+	// A diagram's own engine counts as much as one Layout names.
+	const own = "vars: {d2-config: {layout-engine: tala}}\n" + source
+	assert.Equal(t, want(t, own, "layout:tala"), checksum(t, own, ""))
 
-	t.Setenv("D2_LAYOUT", "tala")
-	tala, err := Render(context.Background(), "layout", []byte(source), options)
-	require.NoError(t, err)
-
-	want, err = attachment.GetChecksum(bytes.NewReader(slices.Concat([]byte(source), scaleAsBytes, []byte("layout:tala"))))
-	require.NoError(t, err)
-	assert.Equal(t, want, tala.Checksum, "D2_LAYOUT=tala is part of the checksum")
-	assert.NotEqual(t, unset.Checksum, tala.Checksum)
+	const elk = "vars: {d2-config: {layout-engine: elk}}\n" + source
+	assert.Equal(t, want(t, elk), checksum(t, elk, ""), "an engine mark lacks is laid out by dagre")
 }
 
 // TestRenderRefusesAnImportOutsideTheProject holds an import to the boundary
@@ -787,36 +798,38 @@ func TestRenderHoldsFilesToTheRootsBoundary(t *testing.T) {
 }
 
 // TestRenderSVGChoosesTheLayoutEngine covers which engine lays a diagram out:
-// the one D2_LAYOUT names, or else the one its vars.d2-config.layout-engine
-// gives, and dagre when neither does. TALA draws a different picture from
-// dagre, so its coordinates differ; an engine not built in keeps dagre.
+// the one Layout names, or else the one its vars.d2-config.layout-engine
+// gives, and dagre when neither does or the diagram names an engine mark
+// lacks. TALA draws a different picture from dagre, so its coordinates differ.
 func TestRenderSVGChoosesTheLayoutEngine(t *testing.T) {
 	// geometry is what the drawing places where: the coordinates of its
 	// shapes and connections. The ids and classes are derived from the source,
 	// so a diagram with a vars block differs in them while drawn the same.
 	coordinates := regexp.MustCompile(`\b(?:x|y|d)="[^"]*"`)
-	render := func(t *testing.T, src string) string {
+	render := func(t *testing.T, src, layout string) string {
 		t.Helper()
-		got, err := Render(context.Background(), "example", []byte(src), Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0})
+		got, err := Render(context.Background(), "example", []byte(src),
+			Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0, Layout: layout})
 		require.NoError(t, err)
 		return strings.Join(coordinates.FindAllString(string(got.FileBytes), -1), " ")
 	}
 
 	const plain = "a -> b -> c\nb -> d\n"
-	const tala = "vars: {d2-config: {layout-engine: tala}}\n" + plain
+	dagre := render(t, plain, "")
 
-	dagre := render(t, plain)
+	tala := render(t, plain, "tala")
+	assert.NotEqual(t, dagre, tala, "Layout tala should lay the diagram out with tala")
+	assert.NotEmpty(t, tala)
 
-	t.Setenv("D2_LAYOUT", "tala")
-	fromEnv := render(t, plain)
-	assert.NotEqual(t, dagre, fromEnv, "D2_LAYOUT=tala should lay the diagram out with tala")
-	assert.NotEmpty(t, fromEnv)
+	assert.Equal(t, tala, render(t, "vars: {d2-config: {layout-engine: tala}}\n"+plain, ""),
+		"a diagram's layout-engine should give the same drawing as Layout naming it")
+	assert.Equal(t, dagre, render(t, "vars: {d2-config: {layout-engine: tala}}\n"+plain, "dagre"),
+		"Layout overrides the diagram's own engine")
+	assert.Equal(t, dagre, render(t, "vars: {d2-config: {layout-engine: elk}}\n"+plain, ""),
+		"an engine mark lacks is laid out by dagre")
 
-	t.Setenv("D2_LAYOUT", "")
-	fromDiagram := render(t, tala)
-	assert.Equal(t, fromEnv, fromDiagram, "a diagram's layout-engine should give the same drawing as D2_LAYOUT naming it")
-
-	// An engine that is not built in keeps dagre, as it always has.
-	t.Setenv("D2_LAYOUT", "elk")
-	assert.Equal(t, dagre, render(t, plain), "an engine not built in should keep the dagre layout")
+	_, err := Render(context.Background(), "example", []byte(plain),
+		Options{Output: imageformat.SVG, InputPath: "-", Scale: 1.0, Layout: "elk"})
+	require.Error(t, err, "Layout naming an engine mark lacks is refused")
+	assert.Contains(t, err.Error(), `"elk"`)
 }

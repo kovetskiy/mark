@@ -19,6 +19,7 @@ import (
 	"github.com/kovetskiy/mark/v17/chrome"
 	"github.com/kovetskiy/mark/v17/comments"
 	"github.com/kovetskiy/mark/v17/confluence"
+	"github.com/kovetskiy/mark/v17/d2"
 	"github.com/kovetskiy/mark/v17/fingerprint"
 	"github.com/kovetskiy/mark/v17/header"
 	"github.com/kovetskiy/mark/v17/imageformat"
@@ -485,6 +486,7 @@ type RenderingConfig struct {
 	D2Output       imageformat.Format
 	D2Scale        float64
 	D2BundleRemote bool
+	D2Layout       string // the engine every diagram is laid out with; see d2.Options.Layout
 	MathOutput     imageformat.Format
 	MathScale      float64
 	// Features is the optional features to compile with, each a name from
@@ -694,6 +696,10 @@ func (r RenderingConfig) validate() error {
 				output.field, output.value,
 			)
 		}
+	}
+
+	if err := d2.ValidateLayout(r.D2Layout); err != nil {
+		return fmt.Errorf("invalid D2Layout: %w", err)
 	}
 
 	if err := r.AttachmentRoot.Validate(); err != nil {
@@ -3522,6 +3528,7 @@ func (c RenderingConfig) markdownOptions(res *resources) markdown.Options {
 		D2Output:         c.D2Output,
 		D2Scale:          c.D2Scale,
 		D2BundleRemote:   c.D2BundleRemote,
+		D2Layout:         c.D2Layout,
 		MathOutput:       c.MathOutput,
 		MathScale:        c.MathScale,
 		StripLinebreaks:  c.StripLinebreaks,
