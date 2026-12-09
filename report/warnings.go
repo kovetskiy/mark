@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/rs/zerolog/log"
@@ -91,6 +92,56 @@ const (
 	WarningOtherSpace WarningKind = "other-space"
 )
 
+// warningKinds is every WarningKind, in the order they are declared.
+var warningKinds = []WarningKind{
+	WarningUnresolvedLink,
+	WarningSourceOnlyLink,
+	WarningUnknownKey,
+	WarningIgnoredValue,
+	WarningStrandedHeader,
+	WarningMetadataIgnored,
+	WarningInclude,
+	WarningPlacement,
+	WarningAttachment,
+	WarningInvalidCharacters,
+	WarningColumnWidths,
+	WarningAdmonitionBody,
+	WarningInlineComment,
+	WarningSharedPage,
+	WarningMissingPage,
+	WarningRename,
+	WarningOtherSpace,
+}
+
+// WarningKinds returns every kind a warning can be, in the order they are
+// declared.
+func WarningKinds() []WarningKind {
+	return slices.Clone(warningKinds)
+}
+
+// WarningKindNames returns the names of WarningKinds, in the same order, for
+// a person to be told which there are.
+func WarningKindNames() []string {
+	names := make([]string, len(warningKinds))
+	for i, kind := range warningKinds {
+		names[i] = string(kind)
+	}
+
+	return names
+}
+
+// ParseWarningKind reads a warning kind as a person would write it, such as a
+// value given to --allow-warning.
+func ParseWarningKind(value string) (WarningKind, error) {
+	kind := WarningKind(strings.ToLower(strings.TrimSpace(value)))
+	if slices.Contains(warningKinds, kind) {
+		return kind, nil
+	}
+
+	return "", fmt.Errorf("unknown warning kind %q: expected one of %s",
+		value, strings.Join(WarningKindNames(), ", "))
+}
+
 // Warning is one thing wrong with a document that was published anyway.
 type Warning struct {
 	Kind WarningKind `json:"kind"`
@@ -107,6 +158,18 @@ type Warning struct {
 	Line int `json:"line,omitempty"`
 
 	Message string `json:"message"`
+}
+
+// Location is the file and line the warning is reported against: its Source
+// when it has one, without the line, which counts in File rather than the
+// source.
+func (w Warning) Location() (file string, line int) {
+	file = annotated(w.File, w.Source)
+	if file != w.File {
+		return file, 0
+	}
+
+	return file, w.Line
 }
 
 // Warnings collects one document's warnings while it is published, and logs

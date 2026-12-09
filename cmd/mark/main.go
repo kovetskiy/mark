@@ -42,14 +42,30 @@ func main() {
 	}()
 
 	if err := util.Run(ctx, buildVersion(version, commit, readBuildInfo()), os.Args); err != nil {
-		// "context canceled" says nothing about who cancelled it. Only when
-		// the signal did: a file's own cancellation is that file's failure,
-		// and the files that failed say more than a signal that came after.
-		var filesFailed *mark.FilesFailedError
-		if cause := context.Cause(ctx); cause != nil && errors.Is(err, context.Canceled) &&
-			!errors.As(err, &filesFailed) {
-			err = cause
-		}
-		log.Fatal().Msg(err.Error())
+		log.Fatal().Msg(runError(ctx, err).Error())
 	}
+}
+
+// runError is what to say of a run that ended in err. "context canceled" says
+// nothing about who cancelled it, so a run the signal ended names the signal.
+// Only then: a file's own cancellation is that file's failure, and the files
+// that failed say more than a signal that came after. The warnings that failed
+// the run are said beside the signal.
+func runError(ctx context.Context, err error) error {
+	cause := context.Cause(ctx)
+	if cause == nil || !errors.Is(err, context.Canceled) {
+		return err
+	}
+
+	var filesFailed *mark.FilesFailedError
+	if errors.As(err, &filesFailed) {
+		return err
+	}
+
+	var warningsFailed *mark.WarningsError
+	if errors.As(err, &warningsFailed) {
+		return errors.Join(cause, warningsFailed)
+	}
+
+	return cause
 }

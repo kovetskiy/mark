@@ -16,6 +16,7 @@ import (
 	markdown "github.com/kovetskiy/mark/v17/markdown"
 	"github.com/kovetskiy/mark/v17/mermaid"
 	"github.com/kovetskiy/mark/v17/metadata"
+	"github.com/kovetskiy/mark/v17/report"
 
 	"github.com/urfave/cli/v3"
 )
@@ -325,6 +326,19 @@ func publishFlags(config *configFile) []cli.Flag {
 			TakesFile: true,
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_REPORT_FILE"),
 				config.value("report-file")),
+		},
+		&cli.BoolFlag{
+			Name:  "fail-on-warnings",
+			Value: false,
+			Usage: "fail the run, once its report is written, when a document has a warning of a kind --allow-warning does not name. The error lists each warning with its file, line and kind.",
+			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_FAIL_ON_WARNINGS"),
+				config.value("fail-on-warnings")),
+		},
+		&cli.StringSliceFlag{
+			Name:  "allow-warning",
+			Usage: "a kind of warning that does not fail the run under --fail-on-warnings, such as \"rename\". Repeat or comma-separate for several. Kinds: " + strings.Join(report.WarningKindNames(), ", ") + ". Requires --fail-on-warnings.",
+			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_ALLOW_WARNING"),
+				config.value("allow-warning")),
 		},
 		&cli.StringFlag{
 			Name:  "on-orphan",

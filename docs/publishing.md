@@ -260,6 +260,7 @@ A `kind` is one of:
 | `placement` | a page not placed where its document asks: found outside its declared parents, outside `--parents-from-path-root`, under a parent title several documents declare, given an `Order` its parent cannot be found for, or left behind in the space it used to publish to |
 | `shared-page` | a page the manifest records for this document and another, listed against both |
 | `missing-page` | a page or folder the manifest recorded, for the document or a parent, that no longer exists or, for a page, is in the trash |
+| `rename` | a document taken for another renamed because their texts are alike rather than the same, or one not taken for any because more than one is about as alike |
 | `other-space` | a page or folder the manifest recorded, for the document, the file it was renamed from or a parent, that is in another space; it is left alone and the document is published by title |
 
 Each is also logged, and listed once even when a document is published twice in
@@ -267,6 +268,10 @@ a run. `github` annotates a warning against its file and line; when
 a library caller names the file's source with `ReportConfig.SourcePath`, it is
 annotated against the source without the line, which belongs to the file mark
 read. The warning then gives the source as `source`.
+
+`unprocessed` lists, in the same shape, the warnings about documents the run
+recorded nothing else for: found while another document was published, about
+a document after the file a run stopped on.
 
 `orphans` lists the [tracked pages whose source file is
 gone](page-tree.md#removing-pages-whose-files-are-gone), under `--track-pages`, with the
@@ -334,6 +339,36 @@ line of the diff.
 ```yaml
 - run: mark publish --output-format github --files "docs/**/*.md"
 ```
+
+### Failing a run on warnings
+
+A warning does not fail a run. `--fail-on-warnings` makes it: once the report
+is written, in whichever format, mark exits non-zero, listing each warning
+with its file, its line where it has one, and its kind:
+
+```text
+2 warnings failed the run:
+  docs/guide.md:4: unknown-key: front matter key "colour" is not read by mark and was ignored
+  docs/notes.md: attachment: unused attachment: draft.png
+```
+
+`--allow-warning KIND` names a kind from the table above that does not fail
+the run, such as `rename`, a rename mark followed; repeat it or
+comma-separate the kinds for several. A kind mark does not know is refused,
+and so is `--allow-warning` without `--fail-on-warnings`, before anything is
+published.
+
+```bash
+mark publish --fail-on-warnings --allow-warning rename --output-format github --files "docs/**/*.md"
+```
+
+What fails the run is the warnings the report lists, each once: those of a
+document that failed and the `unprocessed` ones included. A run that also
+failed for another reason says both. Orphans, untracked spaces and pages
+skipped under `--no-overwrite` are outcomes, listed apart in the report, and do
+not fail it. The `json` report gives the number of warnings that failed the
+run as `failedOnWarnings`, and does not repeat them under `errors`, so `github`
+annotates each once.
 
 ### Writing the report to a file
 
