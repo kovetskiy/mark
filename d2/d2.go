@@ -171,13 +171,18 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS, layout 
 	return out, width, height, engine, nil
 }
 
+// defaultScale is what a diagram is drawn at when Options leave the scale
+// zero, as --d2-scale defaults to. Resolved before anything reads the scale,
+// so zero and defaultScale give the same attachment, checksum included.
+const defaultScale = 1.0
+
 // Options say how Render draws a diagram.
 type Options struct {
 	// Output is imageformat.PNG, the default when empty, or imageformat.SVG.
 	Output imageformat.Format
 
 	// Scale multiplies a PNG's pixels, or the size the page displays an SVG
-	// at.
+	// at. Zero is 1, as --d2-scale defaults to.
 	Scale float64
 
 	// Browser rasterises a PNG. An SVG needs none, and it may then be nil.
@@ -211,6 +216,10 @@ type Options struct {
 func Render(ctx context.Context, title string, d2Diagram []byte, options Options) (attachment.Attachment, error) {
 	if err := ValidateLayout(options.Layout); err != nil {
 		return attachment.Attachment{}, err
+	}
+
+	if options.Scale == 0 {
+		options.Scale = defaultScale
 	}
 
 	switch options.Output {

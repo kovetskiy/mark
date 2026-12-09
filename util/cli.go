@@ -350,7 +350,7 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 	titleFromH1, titleFromFilename := titleFrom(cmd)
 	parents := splitParents(cmd.String("parents"), cmd.String("parents-delimiter"))
 
-	outputs, err := imageOutputs(cmd)
+	rendering, err := renderingConfig(cmd)
 	if err != nil {
 		return err
 	}
@@ -389,28 +389,8 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 				SourceRoot:          cmd.String("links-source-root"),
 				SourceRootCheckOnly: cmd.Bool("links-source-root-check-only"),
 			},
-			Rendering: mark.RenderingConfig{
-				DropH1:           cmd.Bool("drop-h1"),
-				StripLinebreaks:  cmd.Bool("strip-linebreaks"),
-				MermaidEngine:    mermaid.EngineKind(cmd.String("mermaid-engine")),
-				MermaidScale:     cmd.Float("mermaid-scale"),
-				MermaidOutput:    outputs["mermaid-output"],
-				MermaidBundle:    cmd.Bool("mermaid-bundle"),
-				D2Output:         outputs["d2-output"],
-				D2BundleRemote:   cmd.Bool("d2-bundle-remote"),
-				D2Scale:          cmd.Float("d2-scale"),
-				D2Layout:         cmd.String("d2-layout"),
-				MathOutput:       outputs["math-output"],
-				MathScale:        cmd.Float("math-scale"),
-				Features:         EnabledFeatures(cmd),
-				ImageAlign:       cmd.String("image-align"),
-				ImageMaxWidth:    cmd.Int("image-max-width"),
-				AttachReferenced: cmd.Bool("attach-referenced"),
-				AttachmentRoot:   attachment.Boundary(cmd.String("attachment-root")),
-				IncludePath:      cmd.String("include-path"),
-				PageHeader:       cmd.String("page-header"),
-			},
-			Output: os.Stdout,
+			Rendering: rendering,
+			Output:    os.Stdout,
 		},
 		Files: cmd.String("files"),
 		Paths: paths,
@@ -446,6 +426,36 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 	// Run shuts the browsers it started down on the way out, however the run
 	// ends -- including when ctx is cancelled by a signal.
 	return mark.Run(ctx, config)
+}
+
+// renderingConfig is publish's rendering flags as a mark.RenderingConfig.
+func renderingConfig(cmd *cli.Command) (mark.RenderingConfig, error) {
+	outputs, err := imageOutputs(cmd)
+	if err != nil {
+		return mark.RenderingConfig{}, err
+	}
+
+	return mark.RenderingConfig{
+		DropH1:           cmd.Bool("drop-h1"),
+		StripLinebreaks:  cmd.Bool("strip-linebreaks"),
+		MermaidEngine:    mermaid.EngineKind(cmd.String("mermaid-engine")),
+		MermaidScale:     cmd.Float("mermaid-scale"),
+		MermaidOutput:    outputs["mermaid-output"],
+		MermaidBundle:    cmd.Bool("mermaid-bundle"),
+		D2Output:         outputs["d2-output"],
+		D2BundleRemote:   cmd.Bool("d2-bundle-remote"),
+		D2Scale:          cmd.Float("d2-scale"),
+		D2Layout:         cmd.String("d2-layout"),
+		MathOutput:       outputs["math-output"],
+		MathScale:        cmd.Float("math-scale"),
+		Features:         EnabledFeatures(cmd),
+		ImageAlign:       cmd.String("image-align"),
+		ImageMaxWidth:    cmd.Int("image-max-width"),
+		AttachReferenced: cmd.Bool("attach-referenced"),
+		AttachmentRoot:   attachment.Boundary(cmd.String("attachment-root")),
+		IncludePath:      cmd.String("include-path"),
+		PageHeader:       cmd.String("page-header"),
+	}, nil
 }
 
 // exportBaseURL is the instance "mark export --url" reads from: the URL's own,

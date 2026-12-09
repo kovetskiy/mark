@@ -17,12 +17,24 @@ the run's report is written to `PublishConfig.Output` in
 `PublishConfig.Rendering` before anything is published, and refuse a value the
 renderers cannot act on.
 
+`mark.DefaultRendering()` returns the settings the command line uses when no
+rendering flag is given. Start from it and change what you need:
+
+```go
+rendering := mark.DefaultRendering()
+rendering.Features = append(rendering.Features, "d2")
+rendering.D2Output = imageformat.SVG
+```
+
 * `Features` is the optional features to compile with, each a name
   `markdown.KnownFeatures()` lists. Left nil or empty it switches none of them
   on, which is not what the command line does when `--features` is not given:
-  pass `markdown.DefaultFeatures()` for its `mermaid` and `mention`. `none` on
-  its own also means no optional feature; beside another name it is refused,
-  as is a name mark does not know.
+  `DefaultRendering` sets `markdown.DefaultFeatures()`, `mermaid` and
+  `mention`. `none` on its own also means no optional feature; beside another
+  name it is refused, as is a name mark does not know.
+* `MermaidScale`, `D2Scale` and `MathScale` left at 0 are the command line's
+  defaults: 1, 1 and 2. A negative, NaN or infinite scale is refused for an
+  enabled feature.
 * `ImageAlign` is `left`, `center` or `right`, in any case and with space
   around it, or empty for no alignment. A document's `Image-Align` header takes its place for that
   document.

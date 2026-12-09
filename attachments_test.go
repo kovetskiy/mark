@@ -964,7 +964,7 @@ func TestD2DefaultsPublishAsBefore(t *testing.T) {
 // it through; an infinity passes one outright. Both then multiply a diagram's
 // size into something that is not a number of pixels.
 func TestD2ScaleRejectsWhatIsNotAScale(t *testing.T) {
-	for _, scale := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+	for _, scale := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
 		config := mermaidFixture(t)
 		config.Rendering.Features = []string{"d2"}
 		config.Rendering.D2Scale = scale
@@ -999,14 +999,33 @@ func TestMermaidAndMathScaleRejectWhatIsNotAScale(t *testing.T) {
 	}
 }
 
-// TestMermaidAndMathScaleZeroIsTheDefault is where they part from d2: mermaid
-// is on by default, so refusing zero would refuse every Config that never heard
-// of the field, and math has always drawn a zero scale at its default.
-func TestMermaidAndMathScaleZeroIsTheDefault(t *testing.T) {
+// TestScaleZeroIsTheDefault: a caller that never set a scale gets the
+// renderer's default rather than an error.
+func TestScaleZeroIsTheDefault(t *testing.T) {
 	config := mermaidFixture(t)
-	config.Rendering.Features = []string{"mermaid", "math"}
+	config.Rendering.Features = []string{"mermaid", "math", "d2"}
 
 	require.NoError(t, Run(context.Background(), config))
+}
+
+// TestDefaultRenderingIsValid: the command line's defaults pass the checks a
+// library caller's settings go through, and publish.
+func TestDefaultRenderingIsValid(t *testing.T) {
+	require.NoError(t, PublishConfig{Rendering: DefaultRendering()}.Validate())
+
+	config := mermaidFixture(t)
+	config.Rendering = DefaultRendering()
+
+	require.NoError(t, Run(context.Background(), config))
+}
+
+// TestDefaultRenderingReturnsACopy: a caller appending to Features must not
+// change what the next caller gets.
+func TestDefaultRenderingReturnsACopy(t *testing.T) {
+	first := DefaultRendering()
+	first.Features[0] = "changed"
+
+	assert.Equal(t, markdown.DefaultFeatures(), DefaultRendering().Features)
 }
 
 // TestMermaidAndMathScaleAreOnlyCheckedWhereTheyAreDrawn: a run with neither
@@ -1021,11 +1040,10 @@ func TestMermaidAndMathScaleAreOnlyCheckedWhereTheyAreDrawn(t *testing.T) {
 }
 
 // TestD2ScaleIsOnlyCheckedWhereDiagramsAreDrawn is the boundary: a run that
-// never turns d2 on carries the field past every path that reads it, so the
-// zero value of a caller who never heard of it is not an error.
+// never turns d2 on carries the field past every path that reads it.
 func TestD2ScaleIsOnlyCheckedWhereDiagramsAreDrawn(t *testing.T) {
 	config := mermaidFixture(t)
-	config.Rendering.D2Scale = 0
+	config.Rendering.D2Scale = -1
 
 	require.NoError(t, Run(context.Background(), config))
 }

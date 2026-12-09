@@ -481,9 +481,12 @@ type RenderingConfig struct {
 	MermaidScale    float64
 	// MermaidOutput, D2Output and MathOutput are the image each kind of
 	// picture is published as; the zero value is PNG.
-	MermaidOutput  imageformat.Format
-	MermaidBundle  bool
-	D2Output       imageformat.Format
+	MermaidOutput imageformat.Format
+	MermaidBundle bool
+	D2Output      imageformat.Format
+	// D2Scale multiplies a d2 PNG's pixels, or the size the page displays a
+	// d2 SVG at. Zero is 1, the command line's default, as zero is the
+	// default for MermaidScale and MathScale too.
 	D2Scale        float64
 	D2BundleRemote bool
 	D2Layout       string // the engine every diagram is laid out with; see d2.Options.Layout
@@ -518,6 +521,24 @@ type RenderingConfig struct {
 	// PageHeader is a template placed at the top of every page: Markdown
 	// when it has a Markdown extension, storage format otherwise.
 	PageHeader string
+}
+
+// DefaultRendering returns the rendering settings mark's command line uses
+// when none of its rendering flags are given: the default features, mermaid
+// drawn in Chrome, every picture published as PNG, and each scale at its
+// renderer's default. The zero RenderingConfig differs in its features, which
+// it leaves all off.
+func DefaultRendering() RenderingConfig {
+	return RenderingConfig{
+		MermaidEngine: mermaid.EngineChrome,
+		MermaidScale:  1.0,
+		MermaidOutput: imageformat.PNG,
+		D2Output:      imageformat.PNG,
+		D2Scale:       1.0,
+		MathOutput:    imageformat.PNG,
+		MathScale:     2.0,
+		Features:      markdown.DefaultFeatures(),
+	}
 }
 
 // ReportConfig is what a run says about itself. It is written to Output, or
@@ -720,24 +741,18 @@ func (r RenderingConfig) validate() error {
 		return fmt.Errorf("invalid Features: %w", err)
 	}
 
-	// Zero is the field a caller never set, which for a scale is not a default
-	// but a diagram rendered at nothing. Only checked where diagrams are drawn
-	// at all, since a configuration that never turns d2 on carries the field
-	// past every code path that reads it.
-	if r.enabled("d2") && !rendercheck.IsScale(r.D2Scale) {
+	// Zero is each renderer's default scale, so a Config that never set the
+	// field draws what the command line draws. A negative, NaN or infinite
+	// scale draws nothing, and is refused here rather than part way through a
+	// run, when the first diagram reaches the browser. Only checked for an
+	// enabled feature, since nothing else reads the field.
+	if r.enabled("d2") && !isScaleOrDefault(r.D2Scale) {
 		return fmt.Errorf(
-			"invalid D2Scale %v: expected a finite number greater than 0 with the d2 feature enabled",
+			"invalid D2Scale %v: expected a finite number greater than 0, or 0 for the default, with the d2 feature enabled",
 			r.D2Scale,
 		)
 	}
 
-	// Mermaid and math take the same numbers, with one difference: zero is
-	// their default rather than an error. Mermaid is on by default, so refusing
-	// zero would refuse every Config that never heard of the field; math has
-	// always drawn a zero scale at its default of 2, and a caller relying on
-	// that is not wrong. What neither has ever been able to draw is a negative,
-	// NaN or infinite scale, and those are refused here rather than part way
-	// through a run, when the first diagram reaches the browser.
 	if r.enabled("mermaid") && !isScaleOrDefault(r.MermaidScale) {
 		return fmt.Errorf(
 			"invalid MermaidScale %v: expected a finite number greater than 0, or 0 for the default, with the mermaid feature enabled",

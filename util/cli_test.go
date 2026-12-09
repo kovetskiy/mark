@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	mark "github.com/kovetskiy/mark/v17"
 	"github.com/kovetskiy/mark/v17/confluence"
 	"github.com/kovetskiy/mark/v17/confluence/confluencetest"
 	"github.com/rs/zerolog"
@@ -530,4 +531,17 @@ func TestPublishURLSetAsideOnTheCommandLine(t *testing.T) {
 		"publish", "--url", "", "--files", document)
 	require.NoError(t, err)
 	assert.Equal(t, 1, server.CountRequests("POST", "/content"), "the page the headers name was created")
+}
+
+// TestDefaultRenderingMatchesTheCommandLine holds mark.DefaultRendering to
+// what publish settles on when no rendering flag is given, so the two cannot
+// drift apart.
+func TestDefaultRenderingMatchesTheCommandLine(t *testing.T) {
+	noDefaultConfig(t)
+
+	cmd := parseCommandLine(t, "mark", "publish", "--files", "a.md")
+
+	got, err := renderingConfig(cmd)
+	require.NoError(t, err)
+	assert.Equal(t, mark.DefaultRendering(), got)
 }
