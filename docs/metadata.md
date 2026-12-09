@@ -289,6 +289,15 @@ The `--image-max-width` CLI option (`MARK_IMAGE_MAX_WIDTH`, `image-max-width` in
 * The cap reads an image's width from PNG, JPEG, GIF, WebP, BMP and TIFF files, and from an SVG's `width` and `height` in pixels or else its `viewBox`. An image whose width it cannot read is displayed as it would be without it.
 * Give `mark export` the same `--image-max-width` (the variable and the config file key are shared) to have an image the cap sized written without a width, so that publishing it back caps it again. Without it, the width the image was displayed at is written, and counts as the author's.
 
+The `--image-fit` CLI option (`MARK_IMAGE_FIT`, `image-fit` in the config file) publishes attached images and rendered diagrams without a display width. Confluence shows an image given a width at that width even where its column is narrower, so a diagram in a layout's sidebar or in one of two columns overflows the column and scrolls; without a width, Confluence shows the image at its own size and shrinks it to fit the column, and never enlarges it.
+
+* An image its author sized, with `<img width="...">` (in pixels or as a percentage) or with a height, keeps that size.
+* An image of 760 pixels or more is still centred, but is not given the `wide` or `full-width` layout, which would widen it past its column.
+* Formulas keep their size.
+* `--mermaid-scale` and `--d2-scale` set the size a diagram is displayed at through that width, so with `--image-fit` an SVG diagram is shown as if the scale were 1, and a PNG diagram drawn at a scale above 1 may be shown at its pixel size, larger than it would otherwise be.
+* It cannot be combined with `--image-max-width`, which caps the display width that `--image-fit` leaves out.
+* `mark export` writes an image without a display width without a width, so that publishing it back with `--image-fit` fits it again.
+
 ## Restrictions
 
 The optional `restrictions` mapping controls who may read or update the page.

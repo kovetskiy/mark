@@ -28,6 +28,9 @@ renderers cannot act on.
   document.
 * `ImageMaxWidth` caps the width, in pixels, that attached images and rendered
   diagrams are displayed at, or is 0 for no limit; a negative width is refused.
+* `ImageFit` publishes attached images and rendered diagrams without a display
+  width, so that Confluence shrinks each to fit a narrower column; it is refused
+  beside an `ImageMaxWidth` above 0.
 
 ## Publishing documents from memory
 
