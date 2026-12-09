@@ -3065,8 +3065,7 @@ func (r *publishRun) resolveDocumentPage(ctx context.Context, doc *document) (*d
 		if err := page.EnsurePageUnderFolderParent(ctx, api, pg, parent.ID); err != nil {
 			return nil, fmt.Errorf("error relocating page %q: %w", meta.Title, err)
 		}
-	} else if parent != nil && (!page.UnderDeclaredParents(pg, meta.Parents) ||
-		r.config.Page.DirectParent && page.ImmediateParentID(pg) != parent.ID) {
+	} else if parent != nil && (!page.UnderDeclaredParents(pg, meta.Parents) || r.notDirectlyUnder(pg, parent)) {
 		// A page resolved through the manifest rather than by title never
 		// passed the ancestry check, because that check starts from a title
 		// lookup that just missed. So an edit changing the title and the
@@ -3087,6 +3086,13 @@ func (r *publishRun) resolveDocumentPage(ctx context.Context, doc *document) (*d
 	dest.page = pg
 
 	return dest, nil
+}
+
+// notDirectlyUnder reports whether DirectParent asks for pg to be moved
+// directly under parent, a page, because some other page sits between them.
+func (r *publishRun) notDirectlyUnder(pg, parent *confluence.PageInfo) bool {
+	return r.config.Page.DirectParent && parent != nil && parent.Type != "folder-parent" &&
+		page.ImmediateParentID(pg) != parent.ID
 }
 
 // tightenRestrictions applies the interim half of the document's

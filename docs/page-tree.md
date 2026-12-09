@@ -8,6 +8,11 @@ where a page lives, as it already does for the page's title and content, so a
 page somebody has moved by hand in Confluence is moved back on the next run. A
 page nested *below* its declared parent is left where it is: every parent the
 headers name is still in its ancestry, so nothing is contradicted.
+`--direct-parent` (`MARK_DIRECT_PARENT`, `direct-parent` in the config file)
+moves such a page directly under its last declared parent. That clears a page
+left under one a since-deleted document published, or under the page of a
+directory that `--parents-from-path` no longer puts between them, so that
+`--on-orphan delete` can remove the emptied page.
 
 The `Folder` header allows organizing pages within Confluence folders. Like `Parent` headers,
 if Mark can't find the specified folder by title, it creates it. Folders and parents can be
