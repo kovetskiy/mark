@@ -12,6 +12,7 @@ import (
 
 	"github.com/chromedp/cdproto/dom"
 	"github.com/chromedp/chromedp"
+	"github.com/kovetskiy/mark/v17/diagram"
 	"github.com/kovetskiy/mark/v17/internal/lazy"
 )
 
@@ -275,6 +276,23 @@ func stoppedBy(ctx context.Context, err error) error {
 // much from a browser that failed: the one is the document's fault and leaves
 // the browser fit for the next diagram, the other does not.
 var ErrRasterRefused = errors.New("capture refused")
+
+// FailureKind is the kind of picture failure err is, as far as this package's
+// sentinels tell, and whether they tell. A deadline is taken for the
+// picture's own: the caller's context having ended is diagram.Wrap's to rule
+// out.
+func FailureKind(err error) (diagram.Kind, bool) {
+	switch {
+	case errors.Is(err, ErrRasterRefused), errors.Is(err, ErrNetworkUnavailable):
+		return diagram.KindRefused, true
+	case errors.Is(err, ErrNoBrowser):
+		return diagram.KindEngine, true
+	case errors.Is(err, context.DeadlineExceeded):
+		return diagram.KindTimeout, true
+	default:
+		return "", false
+	}
+}
 
 // refusal carries CheckRasterBounds' own message, which already says what to
 // do, while still matching ErrRasterRefused.

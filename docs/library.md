@@ -445,3 +445,38 @@ as `File`, and its `Source` as `Source` when that is not `Path`. Under
 `ContinueOnError` the run returns a
 `*mark.FilesFailedError` holding one for each, and `errors.Is` and `errors.As`
 reach each one's cause.
+
+### Diagram and formula failures
+
+A mermaid or d2 diagram, or a formula, that fails to draw is a
+`*diagram.Error` (package `github.com/kovetskiy/mark/v17/diagram`) in the
+error. Its message is the cause's, and the sentinels behind it, such as
+`d2.ErrUnsafeDiagram` or `chrome.ErrRasterRefused`, still match through
+`errors.Is`. `Diagram` is `diagram.Mermaid`, `diagram.D2` or `diagram.Math`;
+`Title` is the diagram's title, or a formula's TeX source; and `Kind` says
+why:
+
+| `Kind` | the picture |
+| --- | --- |
+| `KindInvalid` | has a wrong source, or names something that cannot be found |
+| `KindUnsafe` | was refused for what it would do |
+| `KindRefused` | was refused for what drawing it would take: too large a capture, or the network |
+| `KindEngine` | was not at fault: the renderer failed |
+| `KindTimeout` | did not finish within the time mark gives one picture |
+
+`mark.DiagramFailures(err)` returns every one in a run's error, through each
+`FileError` of a `FilesFailedError` and through `errors.Join`, each once and
+in order; `mark.DiagramFailure(err)` returns the first.
+
+```go
+err := mark.Run(ctx, config)
+for _, failure := range mark.DiagramFailures(err) {
+    if failure.Kind == diagram.KindInvalid {
+        fmt.Printf("fix the %s diagram %q: %v\n", failure.Diagram, failure.Title, failure)
+    }
+}
+```
+
+A run stopped by its context, cancelled or past its deadline, has no diagram
+failure in its error, and a setting refused before anything is drawn is not
+one either.

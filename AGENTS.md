@@ -42,6 +42,7 @@ tests, which take minutes. There is currently no `-short` skip.
 | `transformer/` | goldmark AST transformers (macros, includes, GH alerts, details, layout, `<img>`) |
 | `math/` | LaTeX → image for the `math` feature; PNG through `chrome/`, or SVG with no browser |
 | `chrome/` | `Browser`, a run's headless browser, its options, and SVG → PNG for `d2/` and `math/` |
+| `diagram/` | `Error`/`Kind`, why a diagram or formula failed; imports nothing of mark's |
 | `imageformat/` | `Format`, the png or svg a d2 diagram, a mermaid diagram or a formula is published as, and `Parse`, the one reading of the `--X-output` flags; imports nothing of mark's |
 | `renderer/` | goldmark node renderers → storage format; the diagram and math renderers take their slice of `markdown.Options` as `DiagramConfig` and `MathConfig`, since `markdown` imports `renderer` |
 | `export/` | the other direction, for `mark export`: storage format → Markdown, and a page with its headers and attachments → a file, or with `--format okf` an Open Knowledge Format concept, and a tree a bundle (`okf.go`) |
@@ -53,6 +54,7 @@ tests, which take minutes. There is currently no `-short` skip.
 | `docs/` | the user reference, one page per topic; `README.md` keeps the overview, installation and command-line usage |
 | `internal/admonitiongen` | generated documents around MkDocs admonitions, for the tests that hold the admonition parser's closing runs to the blocks goldmark parses around them |
 | `internal/fspath` | `ResolveDeepest`, a path with symlinks resolved as deep as it exists; `Reference`, the path a document reaches by naming a file; `Absolute` and `ResolveAbsolute`, a path made absolute without cleaning it, so a `..` is taken from a link's target as an open takes it; `Within`, a path relative to a root it is under; `WithinSame`, `Within` or else by the identity of a directory above the path, and `WithinAny`, the first of several roots that holds a path, by name before identity; and `Under`, `Within` tried again on resolved paths: so attachment and staged-root containment compare paths the way the files they name compare |
+| `internal/diagramtest` | `RequireKind` and `RequireNoFailure`, what a test asserts of a `*diagram.Error` |
 | `internal/globpattern` | the glob syntax test and escaping shared by `Run`'s checks, the orphan handling and the page manifest's patterns |
 | `internal/goldmarktest` | a goldmark parser and renderer built together, for tests |
 | `internal/htmlblock` | an HTML block's lines without its closing line, as goldmark v1 gave them |

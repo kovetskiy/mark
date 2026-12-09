@@ -10,7 +10,9 @@ import (
 
 	"github.com/chromedp/chromedp"
 	"github.com/kovetskiy/mark/v17/chrome"
+	"github.com/kovetskiy/mark/v17/diagram"
 	"github.com/kovetskiy/mark/v17/imageformat"
+	"github.com/kovetskiy/mark/v17/internal/diagramtest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,6 +72,7 @@ func TestImageShapeWithARemoteImageSaysWhy(t *testing.T) {
 			_, err := offline.Render(context.Background(), "remote", []byte(imageShape(url)), Options{Output: output})
 			require.Error(t, err, url)
 			require.ErrorIs(t, err, chrome.ErrNetworkUnavailable)
+			diagramtest.RequireKind(t, err, diagram.Mermaid, "remote", diagram.KindRefused)
 			assert.Contains(t, err.Error(), url)
 			assert.Contains(t, err.Error(), "data: URL")
 		}
@@ -85,14 +88,15 @@ func TestImageLabelWithARemoteImage(t *testing.T) {
 	server, requests := imageServer(t)
 	offline := offlineEngine(t)
 
-	diagram := []byte("flowchart TD\n A[\"<img src='" + server.URL + "/label.png'> label\"]\n")
+	source := []byte("flowchart TD\n A[\"<img src='" + server.URL + "/label.png'> label\"]\n")
 
-	_, err := offline.Render(context.Background(), "remote", diagram, Options{})
+	_, err := offline.Render(context.Background(), "remote", source, Options{})
 	require.ErrorIs(t, err, chrome.ErrNetworkUnavailable)
+	diagramtest.RequireKind(t, err, diagram.Mermaid, "remote", diagram.KindRefused)
 	assert.Contains(t, err.Error(), server.URL+"/label.png")
 	assert.Contains(t, err.Error(), "--mermaid-output=svg")
 
-	svg, err := offline.Render(context.Background(), "remote", diagram, Options{Output: imageformat.SVG})
+	svg, err := offline.Render(context.Background(), "remote", source, Options{Output: imageformat.SVG})
 	require.NoError(t, err)
 	assert.Contains(t, string(svg.FileBytes), server.URL+"/label.png")
 

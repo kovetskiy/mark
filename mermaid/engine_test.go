@@ -10,7 +10,9 @@ import (
 	"time"
 
 	mermaid "github.com/dreampuf/mermaid.go"
+	"github.com/kovetskiy/mark/v17/diagram"
 	"github.com/kovetskiy/mark/v17/imageformat"
+	"github.com/kovetskiy/mark/v17/internal/diagramtest"
 	"github.com/kovetskiy/mark/v17/internal/lazy"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -116,6 +118,7 @@ func TestEndedRenderStartsNoEngine(t *testing.T) {
 
 	_, err := engine.Render(ctx, "d", []byte("graph TD;\n A-->B;"), Options{Scale: 1.0})
 	require.ErrorIs(t, err, context.Canceled)
+	diagramtest.RequireNoFailure(t, err)
 
 	_, started := engine.renderers().Peek()
 	assert.False(t, started)
@@ -128,6 +131,7 @@ func TestNilEngineSaysSo(t *testing.T) {
 
 	_, err := engine.Render(context.Background(), "d", []byte("graph TD;\n A-->B;"), Options{Scale: 1.0})
 	assert.ErrorIs(t, err, ErrNoEngine)
+	diagramtest.RequireKind(t, err, diagram.Mermaid, "d", diagram.KindEngine)
 
 	engine.Close()
 }
@@ -158,6 +162,7 @@ func TestZeroEngine(t *testing.T) {
 
 	_, err := engine.Render(t.Context(), "zero", []byte("graph TD; A-->B"), Options{})
 	require.ErrorIs(t, err, errClosed)
+	diagramtest.RequireKind(t, err, diagram.Mermaid, "zero", diagram.KindEngine)
 }
 
 // TestCloseDuringARenderIsNotACrash: the render Close cancels is reported as
@@ -178,6 +183,7 @@ func TestCloseDuringARenderIsNotACrash(t *testing.T) {
 	_, err := engine.Render(context.Background(), "d", []byte("graph TD;\n A-->B;"), Options{Output: imageformat.SVG, Scale: 1.0})
 
 	require.ErrorIs(t, err, errClosed)
+	diagramtest.RequireKind(t, err, diagram.Mermaid, "d", diagram.KindEngine)
 	assert.Equal(t, 1, renderer.renders)
 	assert.NotContains(t, logged.String(), "died", "a closed engine did not crash")
 }
