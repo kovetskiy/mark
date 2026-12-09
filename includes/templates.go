@@ -2,6 +2,7 @@ package includes
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"path"
@@ -286,8 +287,9 @@ func allowedTemplatePath(base place, includePath string, resolved place) (string
 		)
 	}
 
+	// "" is the working directory, and to readTemplate an fs.FS.
 	if attachment.CheckReadable(base.name, resolved.name) == nil {
-		return base.name, nil
+		return cmp.Or(base.name, "."), nil
 	}
 
 	if includePath != "" && attachment.CheckReadable(includePath, resolved.name) == nil {

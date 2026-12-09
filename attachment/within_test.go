@@ -1,6 +1,7 @@
 package attachment
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -42,6 +43,9 @@ func TestBoundaryDirs(t *testing.T) {
 		"the working directory, holding the document": {
 			cwd: project, dir: docs, want: []string{project},
 		},
+		"the document's directory, holding the working directory": {
+			cwd: docs, dir: project, want: []string{project},
+		},
 		"the same directory twice": {
 			cwd: docs, dir: docs, want: []string{docs},
 		},
@@ -73,7 +77,7 @@ func TestBoundaryDirs(t *testing.T) {
 // holds the document's or the two are apart, and a file in either is read.
 func TestReadReferenceIsHeldToTheBoundary(t *testing.T) {
 	for name, layout := range map[string]struct{ docs, work string }{
-		"one inside the other": {docs: "project", work: "project"},
+		"one inside the other": {docs: "project/docs", work: "project"},
 		"the two apart":        {docs: "docs", work: "work"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -82,12 +86,15 @@ func TestReadReferenceIsHeldToTheBoundary(t *testing.T) {
 			work := filepath.Join(base, layout.work)
 			require.NoError(t, os.MkdirAll(docs, 0o700))
 			require.NoError(t, os.MkdirAll(work, 0o700))
-			require.NoError(t, os.WriteFile(filepath.Join(base, "secret"), []byte("secret"), 0o600))
+			secret := filepath.Join(base, "secret")
+			require.NoError(t, os.WriteFile(secret, []byte("secret"), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(work, "shared"), []byte("shared"), 0o600))
-			require.NoError(t, os.Symlink(filepath.Join("..", "secret"), filepath.Join(docs, "link")))
+			up, err := filepath.Rel(docs, secret)
+			require.NoError(t, err)
+			require.NoError(t, os.Symlink(up, filepath.Join(docs, "link")))
 			t.Chdir(work)
 
-			for _, name := range []string{"../secret", "link", filepath.Join(base, "secret")} {
+			for _, name := range []string{up, "link", secret} {
 				_, err := Root{}.ReadReference(docs, name)
 				require.ErrorIs(t, err, ErrOutsideProject, name)
 			}
@@ -129,6 +136,52 @@ func TestReadReferenceOpensOnlyTheDirectoryThatHoldsTheFile(t *testing.T) {
 	content, err := Root{}.ReadReference(filepath.Join(base, "missing"), filepath.Join(work, "shared"))
 	require.NoError(t, err)
 	assert.Equal(t, "shared", string(content))
+}
+
+// TestReadReferenceThroughADirectoryThatCannotBeListed: a directory that may
+// be passed through but not read is no bar to the files under it, which a
+// plain open reaches.
+func TestReadReferenceThroughADirectoryThatCannotBeListed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a directory whatever its mode")
+	}
+
+	base := resolvedTempDir(t)
+	shared := filepath.Join(base, "shared")
+	require.NoError(t, os.MkdirAll(shared, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(shared, "logo.png"), []byte("logo"), 0o600))
+	require.NoError(t, os.Chmod(shared, 0o311))
+	t.Cleanup(func() { _ = os.Chmod(shared, 0o700) })
+	t.Chdir(base)
+
+	content, err := Root{}.ReadReference(base, "shared/logo.png")
+	require.NoError(t, err)
+	assert.Equal(t, "logo", string(content))
+
+	got, err := ResolveLocalAttachment(Root{}, base, "shared/logo.png")
+	require.NoError(t, err)
+	assert.Equal(t, "logo", string(got.FileBytes))
+
+	_, err = Root{}.ReadReference(base, "shared/missing.png")
+	require.ErrorIs(t, err, fs.ErrNotExist)
+}
+
+// TestOpenSearchableRefusesALinkSwappedIn: without an os.Root to hold it, the
+// open is checked afterwards, and a path that has come to lead out of the
+// directory is refused.
+func TestOpenSearchableRefusesALinkSwappedIn(t *testing.T) {
+	base := resolvedTempDir(t)
+	docs := filepath.Join(base, "docs")
+	require.NoError(t, os.MkdirAll(docs, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(base, "secret"), []byte("secret"), 0o600))
+
+	link := filepath.Join(docs, "icon.png")
+	require.NoError(t, os.Symlink(filepath.Join("..", "secret"), link))
+
+	// As it resolved before the link was there.
+	_, err := openSearchable(docs, link, link)
+	require.ErrorIs(t, err, ErrOutsideProject)
+	assert.Contains(t, err.Error(), "now leads outside")
 }
 
 // TestOpenWithinWithNoDirectory: a boundary with no directory, an attachment

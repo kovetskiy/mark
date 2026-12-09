@@ -379,6 +379,10 @@ func (f *importFS) Open(name string) (fs.File, error) {
 
 	content, err := f.doc.read(name)
 	if err != nil {
+		if f.refused == nil && errors.Is(err, attachment.ErrOutsideProject) {
+			f.refused = err
+		}
+
 		return nil, err
 	}
 

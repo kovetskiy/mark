@@ -476,12 +476,20 @@ func openResolved(dirs []string, path, resolved string) (*os.File, error) {
 	}
 
 	root, err := os.OpenRoot(dirs[i])
+	if errors.Is(err, fs.ErrPermission) {
+		return openSearchable(dirs[i], path, resolved)
+	}
+
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 
 	file, err := root.Open(rel)
+	if errors.Is(err, fs.ErrPermission) {
+		return openSearchable(dirs[i], path, resolved)
+	}
+
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		// Resolved again: a link swapped in since leads elsewhere now.
 		if _, ok := fspath.WithinSame(dirs[i], fspath.ResolveDeepest(resolved)); !ok {
@@ -490,6 +498,33 @@ func openResolved(dirs []string, path, resolved string) (*os.File, error) {
 	}
 
 	return file, err
+}
+
+// openSearchable opens resolved, inside dir, without an os.Root: an os.Root
+// walks down through each directory by reading it, so one that may be passed
+// through but not read (mode 0711, say) refuses a file a plain open reaches.
+// The open is held to dir afterwards instead: the path, resolved again, must
+// still be inside dir and name the file that was opened, so a link swapped in
+// and out again around the open is refused too.
+func openSearchable(dir, path, resolved string) (*os.File, error) {
+	file, err := os.Open(resolved)
+	if err != nil {
+		return nil, err
+	}
+
+	now := fspath.ResolveDeepest(resolved)
+	if _, ok := fspath.WithinSame(dir, now); ok {
+		opened, openedErr := file.Stat()
+		named, namedErr := os.Stat(now)
+
+		if openedErr == nil && namedErr == nil && os.SameFile(opened, named) {
+			return file, nil
+		}
+	}
+
+	file.Close()
+
+	return nil, fmt.Errorf("%w: %q now leads outside %s", ErrOutsideProject, path, dir)
 }
 
 // readWithin is openWithin, read to the end.
