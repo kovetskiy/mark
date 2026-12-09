@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -122,6 +123,40 @@ func TestOpenWithinHoldsALinkSwappedInAfterTheCheck(t *testing.T) {
 	_, err := openResolved([]string{docs}, link, link)
 	require.ErrorIs(t, err, ErrOutsideProject)
 	assert.Contains(t, err.Error(), "now leads outside")
+}
+
+// TestOpenWithinHoldsABoundaryDirectorySwappedForALink: the directory the
+// os.Root is opened at, swapped for a link after it was resolved, is refused
+// rather than followed, which would take every read through the root with it.
+func TestOpenWithinHoldsABoundaryDirectorySwappedForALink(t *testing.T) {
+	base := resolvedTempDir(t)
+	docs := filepath.Join(base, "docs")
+	secrets := filepath.Join(base, "secrets")
+	require.NoError(t, os.MkdirAll(docs, 0o700))
+	require.NoError(t, os.MkdirAll(secrets, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(docs, "icon.png"), []byte("icon"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(secrets, "icon.png"), []byte("secret"), 0o600))
+
+	icon := filepath.Join(docs, "icon.png")
+
+	require.NoError(t, os.Rename(docs, docs+".old"))
+	require.NoError(t, os.Symlink(secrets, docs))
+
+	// As it resolved before the directory was swapped.
+	_, err := openResolved([]string{docs}, icon, icon)
+	require.ErrorIs(t, err, ErrOutsideProject)
+	assert.Contains(t, err.Error(), "now leads elsewhere")
+}
+
+// TestOpenWithinNamesTheFileAsTheCallerDid: a file that is not there is
+// reported by the path the caller named, not the one os.Root opened.
+func TestOpenWithinNamesTheFileAsTheCallerDid(t *testing.T) {
+	base := resolvedTempDir(t)
+	missing := filepath.Join(base, "docs", "missing.png")
+
+	_, err := openWithin([]string{base}, missing)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	assert.True(t, strings.HasPrefix(err.Error(), "open "+missing+": "), err.Error())
 }
 
 // TestReadReferenceOpensOnlyTheDirectoryThatHoldsTheFile: a directory of the

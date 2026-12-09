@@ -485,9 +485,21 @@ func openResolved(dirs []string, path, resolved string) (*os.File, error) {
 	}
 	defer root.Close()
 
+	// os.OpenRoot follows a link in its own name, so a link swapped in for
+	// the directory itself would carry the root, and every read, out of it.
+	if !sameDirectory(root, dirs[i]) {
+		return nil, fmt.Errorf("%w: %s, which holds %q, now leads elsewhere", ErrOutsideProject, dirs[i], path)
+	}
+
 	file, err := root.Open(rel)
 	if errors.Is(err, fs.ErrPermission) {
 		return openSearchable(dirs[i], path, resolved)
+	}
+
+	// Named as the caller named it: os.Root names the path from its root.
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		pathErr.Op, pathErr.Path = "open", path
 	}
 
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -498,6 +510,19 @@ func openResolved(dirs []string, path, resolved string) (*os.File, error) {
 	}
 
 	return file, err
+}
+
+// sameDirectory reports whether root is the directory dir names without
+// following a link at its end.
+func sameDirectory(root *os.Root, dir string) bool {
+	opened, err := root.Stat(".")
+	if err != nil {
+		return false
+	}
+
+	named, err := os.Lstat(dir)
+
+	return err == nil && os.SameFile(opened, named)
 }
 
 // openSearchable opens resolved, inside dir, without an os.Root: an os.Root
@@ -512,10 +537,12 @@ func openSearchable(dir, path, resolved string) (*os.File, error) {
 		return nil, err
 	}
 
+	// Lstat, so that a link swapped back in at the end of now is not
+	// followed to the file that was opened.
 	now := fspath.ResolveDeepest(resolved)
 	if _, ok := fspath.WithinSame(dir, now); ok {
 		opened, openedErr := file.Stat()
-		named, namedErr := os.Stat(now)
+		named, namedErr := os.Lstat(now)
 
 		if openedErr == nil && namedErr == nil && os.SameFile(opened, named) {
 			return file, nil
