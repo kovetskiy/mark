@@ -30,6 +30,7 @@ import (
 	"github.com/kovetskiy/mark/v17/imageformat"
 	"github.com/kovetskiy/mark/v17/internal/fspath"
 	"github.com/kovetskiy/mark/v17/internal/logctx"
+	"github.com/kovetskiy/mark/v17/internal/rendercheck"
 	"github.com/rs/zerolog"
 
 	"github.com/d2lang/d2/d2ast"
@@ -172,8 +173,7 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS, layout 
 }
 
 // defaultScale is what a diagram is drawn at when Options leave the scale
-// zero, as --d2-scale defaults to. Resolved before anything reads the scale,
-// so zero and defaultScale give the same attachment, checksum included.
+// zero.
 const defaultScale = 1.0
 
 // Options say how Render draws a diagram.
@@ -220,6 +220,9 @@ func Render(ctx context.Context, title string, d2Diagram []byte, options Options
 
 	if options.Scale == 0 {
 		options.Scale = defaultScale
+	}
+	if !rendercheck.IsScale(options.Scale) {
+		return attachment.Attachment{}, fmt.Errorf("d2 scale %v is not a finite number greater than 0", options.Scale)
 	}
 
 	switch options.Output {

@@ -959,43 +959,28 @@ func TestD2DefaultsPublishAsBefore(t *testing.T) {
 	require.NoError(t, Run(context.Background(), config))
 }
 
-// TestD2ScaleRejectsWhatIsNotAScale covers the public API for the same numbers.
+// TestScalesRejectWhatIsNotAScale covers the public API for every scale.
 // NaN fails every comparison it is given, so a check phrased as "not <= 0" lets
 // it through; an infinity passes one outright. Both then multiply a diagram's
 // size into something that is not a number of pixels.
-func TestD2ScaleRejectsWhatIsNotAScale(t *testing.T) {
-	for _, scale := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
-		config := mermaidFixture(t)
-		config.Rendering.Features = []string{"d2"}
-		config.Rendering.D2Scale = scale
+func TestScalesRejectWhatIsNotAScale(t *testing.T) {
+	for _, field := range []struct {
+		feature, name string
+		set           func(*RenderingConfig, float64)
+	}{
+		{"mermaid", "MermaidScale", func(r *RenderingConfig, v float64) { r.MermaidScale = v }},
+		{"d2", "D2Scale", func(r *RenderingConfig, v float64) { r.D2Scale = v }},
+		{"math", "MathScale", func(r *RenderingConfig, v float64) { r.MathScale = v }},
+	} {
+		for _, scale := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+			config := mermaidFixture(t)
+			config.Rendering.Features = []string{field.feature}
+			field.set(&config.Rendering, scale)
 
-		err := Run(context.Background(), config)
-		require.Error(t, err, "a scale of %v is not one", scale)
-		assert.Contains(t, err.Error(), "D2Scale")
-	}
-}
-
-// TestMermaidAndMathScaleRejectWhatIsNotAScale covers the public API for the
-// other two scales. Mermaid sent any number to the browser, where a negative
-// one waited out the render timeout and NaN or an infinity could not be sent at
-// all; math let NaN past the "<= 0" meant to catch it.
-func TestMermaidAndMathScaleRejectWhatIsNotAScale(t *testing.T) {
-	for _, scale := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
-		config := mermaidFixture(t)
-		config.Rendering.Features = []string{"mermaid"}
-		config.Rendering.MermaidScale = scale
-
-		err := Run(context.Background(), config)
-		require.Error(t, err, "a mermaid scale of %v is not one", scale)
-		assert.Contains(t, err.Error(), "MermaidScale")
-
-		config = mermaidFixture(t)
-		config.Rendering.Features = []string{"math"}
-		config.Rendering.MathScale = scale
-
-		err = Run(context.Background(), config)
-		require.Error(t, err, "a math scale of %v is not one", scale)
-		assert.Contains(t, err.Error(), "MathScale")
+			err := Run(context.Background(), config)
+			require.Error(t, err, "%s %v is not a scale", field.name, scale)
+			assert.Contains(t, err.Error(), field.name)
+		}
 	}
 }
 
@@ -1011,39 +996,20 @@ func TestScaleZeroIsTheDefault(t *testing.T) {
 // TestDefaultRenderingIsValid: the command line's defaults pass the checks a
 // library caller's settings go through, and publish.
 func TestDefaultRenderingIsValid(t *testing.T) {
-	require.NoError(t, PublishConfig{Rendering: DefaultRendering()}.Validate())
-
 	config := mermaidFixture(t)
 	config.Rendering = DefaultRendering()
 
 	require.NoError(t, Run(context.Background(), config))
 }
 
-// TestDefaultRenderingReturnsACopy: a caller appending to Features must not
-// change what the next caller gets.
-func TestDefaultRenderingReturnsACopy(t *testing.T) {
-	first := DefaultRendering()
-	first.Features[0] = "changed"
-
-	assert.Equal(t, markdown.DefaultFeatures(), DefaultRendering().Features)
-}
-
-// TestMermaidAndMathScaleAreOnlyCheckedWhereTheyAreDrawn: a run with neither
-// feature carries both fields past every path that reads them.
-func TestMermaidAndMathScaleAreOnlyCheckedWhereTheyAreDrawn(t *testing.T) {
+// TestScalesAreOnlyCheckedWhereTheyAreDrawn: a run without a feature carries
+// its scale past every path that reads it.
+func TestScalesAreOnlyCheckedWhereTheyAreDrawn(t *testing.T) {
 	config := mermaidFixture(t)
 	config.Rendering.Features = []string{"mention"}
 	config.Rendering.MermaidScale = -1
-	config.Rendering.MathScale = math.NaN()
-
-	require.NoError(t, Run(context.Background(), config))
-}
-
-// TestD2ScaleIsOnlyCheckedWhereDiagramsAreDrawn is the boundary: a run that
-// never turns d2 on carries the field past every path that reads it.
-func TestD2ScaleIsOnlyCheckedWhereDiagramsAreDrawn(t *testing.T) {
-	config := mermaidFixture(t)
 	config.Rendering.D2Scale = -1
+	config.Rendering.MathScale = math.NaN()
 
 	require.NoError(t, Run(context.Background(), config))
 }

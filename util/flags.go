@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kovetskiy/mark/v17"
 	"github.com/kovetskiy/mark/v17/d2"
 	"github.com/kovetskiy/mark/v17/export"
 	"github.com/kovetskiy/mark/v17/imageformat"
@@ -262,20 +263,20 @@ func publishFlags(config *configFile) []cli.Flag {
 		},
 		&cli.FloatFlag{
 			Name:    "mermaid-scale",
-			Value:   1.0,
+			Value:   mark.DefaultRendering().MermaidScale,
 			Usage:   "defines the scaling factor for mermaid renderings: the pixels of a png, and the size the page displays an svg at.",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_MERMAID_SCALE"), config.value("mermaid-scale")),
 		},
 		&cli.StringFlag{
 			Name:  "mermaid-engine",
-			Value: "chrome",
+			Value: string(mark.DefaultRendering().MermaidEngine),
 			Usage: "what mermaid diagrams are drawn by: chrome (the default, a headless browser running mermaid.js) or merman (experimental, a native reimplementation that needs no browser and must be installed separately).",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_MERMAID_ENGINE"),
 				config.value("mermaid-engine")),
 		},
 		&cli.StringFlag{
 			Name:    "mermaid-output",
-			Value:   "png",
+			Value:   string(mark.DefaultRendering().MermaidOutput),
 			Usage:   "image a mermaid diagram is published as: png (rasterised, and scaled by --mermaid-scale) or svg (vector and sharp at any zoom, where the instance displays an SVG attachment).",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_MERMAID_OUTPUT"), config.value("mermaid-output")),
 		},
@@ -287,13 +288,13 @@ func publishFlags(config *configFile) []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:    "math-output",
-			Value:   "png",
+			Value:   string(mark.DefaultRendering().MathOutput),
 			Usage:   "image a formula is published as with --features=math: png (rasterised through the same headless Chrome mermaid uses) or svg (vector and sharp at any zoom, where the instance displays an SVG attachment).",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_MATH_OUTPUT"), config.value("math-output")),
 		},
 		&cli.FloatFlag{
 			Name:    "math-scale",
-			Value:   2.0,
+			Value:   mark.DefaultRendering().MathScale,
 			Usage:   "defines the scaling factor for PNG formula renderings; ignored when --math-output is svg.",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_MATH_SCALE"), config.value("math-scale")),
 		},
@@ -429,7 +430,7 @@ func publishFlags(config *configFile) []cli.Flag {
 		},
 		&cli.StringFlag{
 			Name:    "d2-output",
-			Value:   "png",
+			Value:   string(mark.DefaultRendering().D2Output),
 			Usage:   "image a d2 diagram is published as: png (rasterised) or svg (vector and sharp at any zoom, with whatever the diagram references inlined into it, where the instance displays an SVG attachment).",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_D2_OUTPUT"), config.value("d2-output")),
 		},
@@ -447,7 +448,7 @@ func publishFlags(config *configFile) []cli.Flag {
 		},
 		&cli.FloatFlag{
 			Name:    "d2-scale",
-			Value:   1.0,
+			Value:   mark.DefaultRendering().D2Scale,
 			Usage:   "defines the scaling factor for d2 renderings: the pixels of a png, and the size the page displays an svg at.",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_D2_SCALE"), config.value("d2-scale")),
 		},

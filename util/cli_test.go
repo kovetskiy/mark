@@ -538,6 +538,13 @@ func TestPublishURLSetAsideOnTheCommandLine(t *testing.T) {
 // drift apart.
 func TestDefaultRenderingMatchesTheCommandLine(t *testing.T) {
 	noDefaultConfig(t)
+	for _, name := range []string{
+		"MARK_FEATURES", "MARK_MERMAID_ENGINE", "MARK_MERMAID_SCALE", "MARK_MERMAID_OUTPUT",
+		"MARK_D2_OUTPUT", "MARK_D2_SCALE", "MARK_MATH_OUTPUT", "MARK_MATH_SCALE",
+	} {
+		t.Setenv(name, "")
+		require.NoError(t, os.Unsetenv(name))
+	}
 
 	cmd := parseCommandLine(t, "mark", "publish", "--files", "a.md")
 

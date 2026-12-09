@@ -485,8 +485,8 @@ type RenderingConfig struct {
 	MermaidBundle bool
 	D2Output      imageformat.Format
 	// D2Scale multiplies a d2 PNG's pixels, or the size the page displays a
-	// d2 SVG at. Zero is 1, the command line's default, as zero is the
-	// default for MermaidScale and MathScale too.
+	// d2 SVG at. Zero, like a zero MermaidScale or MathScale, is the
+	// renderer's default.
 	D2Scale        float64
 	D2BundleRemote bool
 	D2Layout       string // the engine every diagram is laid out with; see d2.Options.Layout
@@ -746,25 +746,20 @@ func (r RenderingConfig) validate() error {
 	// scale draws nothing, and is refused here rather than part way through a
 	// run, when the first diagram reaches the browser. Only checked for an
 	// enabled feature, since nothing else reads the field.
-	if r.enabled("d2") && !isScaleOrDefault(r.D2Scale) {
-		return fmt.Errorf(
-			"invalid D2Scale %v: expected a finite number greater than 0, or 0 for the default, with the d2 feature enabled",
-			r.D2Scale,
-		)
-	}
-
-	if r.enabled("mermaid") && !isScaleOrDefault(r.MermaidScale) {
-		return fmt.Errorf(
-			"invalid MermaidScale %v: expected a finite number greater than 0, or 0 for the default, with the mermaid feature enabled",
-			r.MermaidScale,
-		)
-	}
-
-	if r.enabled("math") && !isScaleOrDefault(r.MathScale) {
-		return fmt.Errorf(
-			"invalid MathScale %v: expected a finite number greater than 0, or 0 for the default, with the math feature enabled",
-			r.MathScale,
-		)
+	for _, scale := range []struct {
+		feature, field string
+		value          float64
+	}{
+		{"mermaid", "MermaidScale", r.MermaidScale},
+		{"d2", "D2Scale", r.D2Scale},
+		{"math", "MathScale", r.MathScale},
+	} {
+		if r.enabled(scale.feature) && !isScaleOrDefault(scale.value) {
+			return fmt.Errorf(
+				"invalid %s %v: expected a finite number greater than 0, or 0 for the default, with the %s feature enabled",
+				scale.field, scale.value, scale.feature,
+			)
+		}
 	}
 
 	// The one alignment every document shares, so a value no image can take
