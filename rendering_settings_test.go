@@ -84,6 +84,26 @@ func TestImageMaxWidthIsCheckedBeforeAnythingIsPublished(t *testing.T) {
 	require.NoError(t, PublishConfig{Rendering: RenderingConfig{ImageMaxWidth: 900}}.Validate())
 }
 
+// TestD2LayoutIsCheckedBeforeAnythingIsPublished: a library caller is held to
+// the engines --d2-layout accepts, before any page is written.
+func TestD2LayoutIsCheckedBeforeAnythingIsPublished(t *testing.T) {
+	rendering := RenderingConfig{D2Layout: "elk"}
+
+	err := PublishConfig{Rendering: rendering}.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "D2Layout")
+
+	config, server := renderingFixture(t, rendering)
+	err = Run(context.Background(), config)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "D2Layout")
+	requireNothingWritten(t, server)
+
+	for _, layout := range []string{"", "dagre", "tala", "TALA"} {
+		require.NoError(t, PublishConfig{Rendering: RenderingConfig{D2Layout: layout}}.Validate(), layout)
+	}
+}
+
 // TestImageAlignAcceptsWhatADocumentHeaderDoes: the field is read as the
 // Image-Align header is, in any case and with space around it, and empty or
 // nothing but space leaves images where they are.

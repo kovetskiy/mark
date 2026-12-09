@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kovetskiy/mark/v17/d2"
 	"github.com/kovetskiy/mark/v17/export"
 	"github.com/kovetskiy/mark/v17/imageformat"
 	"github.com/kovetskiy/mark/v17/internal/rendercheck"
@@ -439,6 +440,11 @@ func publishFlags(config *configFile) []cli.Flag {
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_D2_BUNDLE_REMOTE"),
 				config.value("d2-bundle-remote")),
 		},
+		&cli.StringFlag{
+			Name:    "d2-layout",
+			Usage:   "the engine every d2 diagram is laid out with, dagre or tala, in place of the one a diagram names in vars.d2-config.layout-engine. Unset, a diagram's own choice stands, and dagre is the default.",
+			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_D2_LAYOUT"), config.value("d2-layout")),
+		},
 		&cli.FloatFlag{
 			Name:    "d2-scale",
 			Value:   1.0,
@@ -811,6 +817,10 @@ func checkPublishFlags(context context.Context, command *cli.Command) (context.C
 	outputs, err := imageOutputs(command)
 	if err != nil {
 		return context, err
+	}
+
+	if err := d2.ValidateLayout(command.String("d2-layout")); err != nil {
+		return context, fmt.Errorf("invalid value for --d2-layout: %w", err)
 	}
 
 	// A scale of zero renders nothing and a negative one renders nonsense, and

@@ -437,10 +437,11 @@ any zoom and whose text stays text, on an instance that displays an SVG
 attachment. `--d2-scale` applies to either -- it multiplies the pixels of a PNG,
 and the size the page displays an SVG at.
 
-A diagram is laid out by `dagre` unless it sets `vars.d2-config.layout-engine`,
-or `D2_LAYOUT` is set, which overrides every diagram's choice as it does for
-`d2` itself. `tala` is the engine that can be chosen; any other name is laid
-out by `dagre`.
+A diagram is laid out by `dagre` unless it names another engine in
+`vars.d2-config.layout-engine`. `--d2-layout` (`MARK_D2_LAYOUT`, `d2-layout` in
+the config file) lays every diagram out with the engine it names instead, as
+`d2 --layout` does. The engines are `dagre` and `tala`, in any case; a diagram
+naming another, such as `elk`, is laid out by `dagre` with a warning.
 
 A d2 `@import` is read relative to the document's own directory, as `d2` does
 for a file it is run on and as mark does for an image, and an import inside an
