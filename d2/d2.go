@@ -10,6 +10,7 @@ import (
 	stdhtml "html"
 	"io"
 	"io/fs"
+	"log/slog"
 	"math"
 	"mime"
 	"net/http"
@@ -39,10 +40,6 @@ import (
 	"github.com/d2lang/d2/d2parser"
 	"github.com/d2lang/d2/d2renderers/d2svg"
 	"github.com/d2lang/d2/d2themes/d2themescatalog"
-	"github.com/d2lang/d2/lib/imageasset"
-	"github.com/d2lang/d2/lib/imgbundler"
-	d2log "github.com/d2lang/d2/lib/log"
-	"github.com/d2lang/d2/lib/netpolicy"
 	"github.com/d2lang/d2/lib/textmeasure"
 	"github.com/d2lang/util-go/go2"
 )
@@ -102,11 +99,12 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS, layout 
 	if err != nil {
 		return nil, 0, 0, "", err
 	}
-	renderOpts := &d2svg.RenderOpts{
+	compileOpts := &d2lib.CompileOptions{
 		Pad:     go2.Pointer(int64(diagramPad)),
 		ThemeID: &d2themescatalog.GrapeSoda.ID,
-	}
-	compileOpts := &d2lib.CompileOptions{
+		// d2 is silent without a logger; with one, what it has to say about a
+		// diagram goes to mark's own log.
+		Logger: slog.New(zerolog.NewSlogHandler(*logctx.From(ctx))),
 		// A diagram naming an engine mark lacks, such as elk, is laid out by
 		// dagre rather than refused, so that one written for d2's own command
 		// line still publishes.
@@ -129,7 +127,7 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS, layout 
 		compileOpts.Layout = &layout
 	}
 
-	diagram, _, err := d2lib.Compile(ctx, string(d2Diagram), compileOpts, renderOpts)
+	diagram, _, err := d2lib.Compile(ctx, string(d2Diagram), compileOpts)
 	if err != nil {
 		if imports.refused != nil {
 			return nil, 0, 0, "", importError{err: err, refused: imports.refused}
@@ -142,7 +140,9 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS, layout 
 		return nil, 0, 0, "", err
 	}
 
-	out, err = d2svg.Render(diagram, renderOpts)
+	// The pad, the theme and a diagram's own d2-config scale are on the
+	// diagram's Config, which Render takes them from.
+	out, err = d2svg.RenderContext(ctx, diagram, nil)
 	if err != nil {
 		return nil, 0, 0, "", err
 	}
@@ -162,9 +162,10 @@ func renderSVG(ctx context.Context, d2Diagram []byte, imports *importFS, layout 
 
 	// A diagram's own d2-config scale is drawn into the SVG's size, which d2
 	// takes from it when the options leave the scale unset.
-	if renderOpts.Scale != nil {
-		width = int(math.Round(float64(width) * *renderOpts.Scale))
-		height = int(math.Round(float64(height) * *renderOpts.Scale))
+	if diagram.Config != nil && diagram.Config.Scale != nil {
+		scale := diagram.Config.Scale
+		width = int(math.Round(float64(width) * *scale))
+		height = int(math.Round(float64(height) * *scale))
 	}
 
 	return out, width, height, engine, nil
@@ -232,7 +233,6 @@ func renderPNGAttachment(ctx context.Context, title string, d2Diagram []byte, op
 	// The layout's own budget: the browser times its capture itself, so the
 	// capture is given the caller's context rather than what is left of this.
 	layoutCtx, cancel := context.WithTimeout(ctx, renderTimeout)
-	layoutCtx = d2log.WithDefault(layoutCtx)
 	defer cancel()
 
 	doc := options.document()
@@ -332,7 +332,6 @@ func renderPNGAttachment(ctx context.Context, title string, d2Diagram []byte, op
 // part of what identifies the attachment.
 func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, options Options) (attachment.Attachment, error) {
 	ctx, cancel := context.WithTimeout(ctx, renderTimeout)
-	ctx = d2log.WithDefault(ctx)
 	defer cancel()
 
 	doc := options.document()
@@ -350,8 +349,7 @@ func renderSVGAttachment(ctx context.Context, title string, d2Diagram []byte, op
 
 	// Every reference is judged before any of them is read or fetched: a file
 	// against the document's boundary, and a URL against --d2-bundle-remote,
-	// whose fetches d2's bundler makes with a client that follows redirects to
-	// anywhere at all.
+	// whose fetches follow redirects to anywhere at all.
 	local, remote, err := references(out, doc, options.BundleRemote)
 	if err != nil {
 		return attachment.Attachment{}, fmt.Errorf("diagram %q: %w", title, err)
@@ -672,38 +670,6 @@ func fetchRemoteImages(ctx context.Context, svg []byte) ([]byte, error) {
 	return out, nil
 }
 
-// bundleRemoteImages has d2's bundler fetch and inline the remote images a
-// drawing names, through a resolver for this one drawing with the limits d2's
-// own bundler applies. It is a variable for the tests.
-var bundleRemoteImages = func(ctx context.Context, svg []byte) ([]byte, error) {
-	const maxImageSize int64 = 32 << 20
-
-	resolver, err := imageasset.New(imageasset.Options{
-		// --d2-bundle-remote is for diagrams the user trusts, which may name
-		// an image served inside their own network.
-		NetworkPolicy: netpolicy.Policy{AllowPrivateNetworks: true},
-		Limits: imageasset.Limits{
-			MaxFetchedBytes:           maxImageSize,
-			MaxEncodedBytes:           maxImageSize,
-			MaxDecompressedBytes:      maxImageSize,
-			MaxSVGBytes:               maxImageSize,
-			MaxDecodedWidth:           32768,
-			MaxDecodedHeight:          32768,
-			MaxDecodedPixels:          64 << 20,
-			MaxAssets:                 4096,
-			MaxCumulativeEncodedBytes: 512 << 20,
-			MaxCumulativeDecodedBytes: 512 << 20,
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	defer resolver.CloseIdleConnections()
-
-	return imgbundler.BundleWithResolver(ctx, bundleLogger{logctx.From(ctx)}, svg,
-		imgbundler.BundleOptions{Resolver: resolver, Remote: true})
-}
-
 // unsafeLinkMessage is d2's compile error for a link to a javascript:,
 // vbscript: or data: document, after the line and column it gives first.
 const unsafeLinkMessage = "link uses an unsafe URL scheme"
@@ -869,10 +835,3 @@ func checkAttribute(key, value string) error {
 		return fmt.Errorf("%w: it points at a %s: address", ErrUnsafeDiagram, scheme)
 	}
 }
-
-// bundleLogger hands what d2's bundler has to say to mark's own log.
-type bundleLogger struct{ log *zerolog.Logger }
-
-func (b bundleLogger) Debug(message string) { b.log.Debug().Msg(message) }
-func (b bundleLogger) Info(message string)  { b.log.Info().Msg(message) }
-func (b bundleLogger) Error(message string) { b.log.Error().Msg(message) }
