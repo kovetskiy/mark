@@ -403,6 +403,37 @@ What needs an earlier mapping does not happen in an untracked space:
 Only a missing page is excused. A lookup that fails for any other reason still
 fails the run.
 
+#### Creating the manifest page
+
+`--manifest-page-create` (`TrackingConfig.ManifestPageCreate`) tracks a space
+whose manifest page is missing from an empty mapping instead, and creates the
+page when the mapping is saved at the end of the run, unless the run published
+a page of that title itself. It is created at the top level of the space, with
+a short paragraph saying what it holds, and the log says so:
+
+```bash
+mark publish --track-pages --manifest-page "Team Handbook" --manifest-page-create --files "docs/**/*.md"
+```
+
+The space is then tracked from the first run, so the next run follows a
+retitled or renamed document to the page it already has. The first run itself
+starts from an empty mapping, so a page published before tracking began, under
+a title the document no longer carries, is not found through it.
+
+If another run creates the page between this run's lookup and its create, the
+mapping is kept on that page, unless that run already saved a mapping there,
+in which case this run's is not saved and the space is listed under
+`untracked`.
+
+`--dry-run` and `--compile-only` create nothing. A dry run logs that the page
+would be created, and its preview treats the space as tracked from an empty
+mapping, as the real run would, so the space is not listed under `untracked`.
+
+The page is created by its title, so `--manifest-page` must be a title: a
+value of digits alone is read as a page id first, and is refused, since a new
+page cannot be given an id. `--manifest-page-create` and
+`--manifest-page-optional` cannot be combined.
+
 ### Two projects in one space
 
 Two projects publishing into the same space would otherwise read and rewrite
@@ -584,6 +615,8 @@ outright rather than warned about, because the belief comes from silence:
 * `--partial` without `--track-pages`
 * `--partial` with `--on-orphan archive` or `delete` and a `--files` wildcard
 * `--manifest-page-optional` without `--manifest-page`
+* `--manifest-page-create` without `--manifest-page`, with a `--manifest-page`
+  of digits alone, or together with `--manifest-page-optional`
 * `--check-links-warn-only` without `--check-links`, or with one that names no
   kind of link
 * `--links-staged-root` without `--links-source-root`, or the other way round

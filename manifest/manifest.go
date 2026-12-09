@@ -60,6 +60,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -74,6 +75,7 @@ import (
 	"github.com/kovetskiy/mark/v17/internal/globpattern"
 	"github.com/kovetskiy/mark/v17/internal/logctx"
 	"github.com/kovetskiy/mark/v17/report"
+	"github.com/kovetskiy/mark/v17/stdlib"
 )
 
 // Key normalises a path or glob into the form the mapping is keyed by.
@@ -372,9 +374,9 @@ type Store struct {
 	// it. Empty means the default backend; see SetManifestPage.
 	manifestPage string
 
-	// manifestPageOptional lets a space whose manifest page does not exist run
-	// untracked instead of failing; see SetManifestPageOptional.
-	manifestPageOptional bool
+	// missingPage is what is done in a space whose manifest page does not
+	// exist; see SetMissingPage.
+	missingPage MissingPage
 
 	// prefix is what every property of this manifest is named under; see
 	// SetPropertyKeyPrefix.
@@ -405,6 +407,10 @@ type spaceState struct {
 	// loaded, under SetManifestPageOptional. It starts from an empty manifest,
 	// which is what it has: no manifest exists where it was asked to be kept.
 	untracked bool
+	// createAtSave marks a space whose manifest page was missing when it was
+	// loaded, under MissingPageCreate. It is tracked from an empty manifest,
+	// and Save creates the page unless the run published one of that title.
+	createAtSave bool
 	// lateChecked records that Save has looked for the manifest page once
 	// more and found nowhere to save to, so the save on the way out of a run
 	// does not ask, or warn, again.
@@ -536,20 +542,46 @@ func (s *Store) SetManifestPage(page string) {
 	s.manifestPage = strings.TrimSpace(page)
 }
 
-// SetManifestPageOptional lets a space whose manifest page, set with
-// SetManifestPage, does not exist run untracked rather than fail: nothing is
-// found through an earlier mapping there, since none exists, and none is
-// written unless the page exists by the time Save is called -- a run may
-// publish it itself, after the documents that belong under it. Untracked and
-// UntrackedSpaces say which spaces ran so. Without it, a missing manifest page
-// is a *MissingPageError from the first call that needs the space.
-//
-// Only a page that is not there is excused. Any other failure to look it up is
-// still an error.
-func (s *Store) SetManifestPageOptional(optional bool) {
+// MissingPage is what a Store does in a space where the page SetManifestPage
+// names does not exist. Only a page that is not there is excused: any other
+// failure to look it up is still an error.
+type MissingPage int
+
+const (
+	// MissingPageFail is a *MissingPageError from the first call that needs
+	// the space.
+	MissingPageFail MissingPage = iota
+
+	// MissingPageUntracked runs the space untracked: nothing is found through
+	// an earlier mapping there, since none exists, and none is written unless
+	// the page exists by the time Save is called -- a run may publish it
+	// itself, after the documents that belong under it. Untracked and
+	// UntrackedSpaces say which spaces ran so.
+	MissingPageUntracked
+
+	// MissingPageCreate tracks the space from an empty manifest, and Save
+	// creates the page at the top level of the space unless the run
+	// published it; a read-only store creates nothing. A page named by id
+	// cannot be created, and fails as under MissingPageFail. See
+	// docs/page-tree.md.
+	MissingPageCreate
+)
+
+// SetMissingPage says what is done in a space whose manifest page is missing.
+func (s *Store) SetMissingPage(mode MissingPage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.manifestPageOptional = optional
+	s.missingPage = mode
+}
+
+// SetManifestPageOptional is SetMissingPage(MissingPageUntracked) when
+// optional, and SetMissingPage(MissingPageFail) otherwise.
+func (s *Store) SetManifestPageOptional(optional bool) {
+	mode := MissingPageFail
+	if optional {
+		mode = MissingPageUntracked
+	}
+	s.SetMissingPage(mode)
 }
 
 // MissingPageError is the error a Store returns when the page SetManifestPage
@@ -562,7 +594,12 @@ type MissingPageError struct {
 }
 
 func (e *MissingPageError) Error() string {
-	return fmt.Sprintf("--manifest-page names %q, which is not a page in space %q", e.Page, e.Space)
+	fix := "create it, or pass --manifest-page-create or --manifest-page-optional"
+	if IsPageID(e.Page) {
+		fix = "name an existing page, or pass --manifest-page-optional"
+	}
+
+	return fmt.Sprintf("--manifest-page names %q, which is not a page in space %q: %s", e.Page, e.Space, fix)
 }
 
 // Untracked reports whether spaceKey, as loaded so far, is running untracked
@@ -1000,7 +1037,7 @@ func (state *spaceState) indexHash(path, hash string) {
 // since the alternative is a manifest quietly kept somewhere else.
 func (s *Store) resolveManifestPage(ctx context.Context, spaceKey string) (string, error) {
 	var byIDErr error
-	if isNumeric(s.manifestPage) {
+	if IsPageID(s.manifestPage) {
 		found, err := s.api.GetPageByID(ctx, s.manifestPage)
 		if err == nil && found != nil {
 			return found.ID, nil
@@ -1062,29 +1099,43 @@ func (s *Store) pageManifest(ctx context.Context, spaceKey string) (string, back
 		return "", 0, err
 	}
 
+	backend, err := s.pageBackend(ctx, spaceKey)
+	if err != nil {
+		return "", 0, err
+	}
+
+	return contentID, backend, nil
+}
+
+// pageBackend is the backend that reaches a manifest kept on a page.
+func (s *Store) pageBackend(ctx context.Context, spaceKey string) (backend, error) {
 	cloud, err := s.api.Cloud(ctx)
 	if err != nil {
-		return "", 0, fmt.Errorf("unable to tell where the manifest of space %q is kept: %w", spaceKey, err)
+		return 0, fmt.Errorf("unable to tell where the manifest of space %q is kept: %w", spaceKey, err)
 	}
 
 	if cloud {
-		return contentID, pageProperties, nil
+		return pageProperties, nil
 	}
-	return contentID, contentProperties, nil
+	return contentProperties, nil
 }
 
 // attachLatePage looks once more, at Save, for the manifest page of a space
-// that ran untracked, and keeps the manifest there when the run has published
-// it. What the run recorded is what a tracked run would have recorded: it
-// started from an empty manifest, and there was none. It reports whether the
-// space now has somewhere to save to.
+// that was missing it when loaded, creating it under MissingPageCreate, and
+// keeps the manifest there. What the run recorded is what a tracked run would
+// have recorded: it started from an empty manifest, and there was none. It
+// reports whether the space now has somewhere to save to.
 func (s *Store) attachLatePage(ctx context.Context, spaceKey string, state *spaceState) (bool, error) {
 	if state.lateChecked {
 		return false, nil
 	}
 
 	contentID, backend, err := s.pageManifest(ctx, spaceKey)
+	created := false
 	var missing *MissingPageError
+	if state.createAtSave && errors.As(err, &missing) {
+		contentID, backend, created, err = s.createManifestPage(ctx, spaceKey)
+	}
 	if errors.As(err, &missing) {
 		state.lateChecked = true
 		return false, nil
@@ -1093,42 +1144,84 @@ func (s *Store) attachLatePage(ctx context.Context, spaceKey string, state *spac
 		return false, err
 	}
 
-	// A manifest already there was kept by another run while this one ran
-	// untracked; one built from an empty start is not written over it, nor
-	// merged shard by shard into it.
-	where := &spaceState{contentID: contentID, backend: backend}
-	properties, err := where.list(ctx, s.api)
-	if err != nil {
-		return false, err
-	}
-	for _, property := range properties {
-		if isManifestKey(s.prefix, property.Key) {
-			logctx.From(ctx).Warn().Msgf(
-				"manifest page %q of space %q already holds a page mapping this run did not read; "+
-					"the mapping of this run is not saved",
-				s.manifestPage, spaceKey,
-			)
-			state.lateChecked = true
-			return false, nil
+	if !created {
+		// A manifest already there was kept by another run while this one
+		// ran without it; one built from an empty start is not written over
+		// it, nor merged shard by shard into it.
+		where := &spaceState{contentID: contentID, backend: backend}
+		properties, err := where.list(ctx, s.api)
+		if err != nil {
+			return false, err
+		}
+		for _, property := range properties {
+			if isManifestKey(s.prefix, property.Key) {
+				logctx.From(ctx).Warn().Msgf(
+					"manifest page %q of space %q already holds a page mapping this run did not read; "+
+						"the mapping of this run is not saved",
+					s.manifestPage, spaceKey,
+				)
+				state.lateChecked = true
+				// Not saved, so reported as untracked.
+				state.untracked, state.createAtSave = true, false
+				return false, nil
+			}
 		}
 	}
 
 	state.contentID, state.backend = contentID, backend
-	state.untracked = false
+	state.untracked, state.createAtSave = false, false
 
-	logctx.From(ctx).Info().Msgf("manifest page %q now exists in space %q; the page mapping is saved there", s.manifestPage, spaceKey)
+	if !created {
+		logctx.From(ctx).Info().Msgf("manifest page %q now exists in space %q; the page mapping is saved there", s.manifestPage, spaceKey)
+	}
 
 	return true, nil
 }
 
-func isNumeric(s string) bool {
-	for _, r := range s {
+// createManifestPage creates the manifest page of spaceKey at the top level of
+// the space, and returns its id and the backend that reaches a manifest kept
+// on it. A create refused because the title is taken -- another run created
+// the page meanwhile, or the lookup missed a title differing in case -- uses
+// the page found by looking again, and reports it as not created.
+func (s *Store) createManifestPage(ctx context.Context, spaceKey string) (string, backend, bool, error) {
+	body := "<p>" + stdlib.XMLEscape(fmt.Sprintf(
+		"mark keeps the page manifest of space %s on this page, in content properties named %s. "+
+			"Without this page mark loses track of which page each source file publishes to.",
+		spaceKey, s.prefix,
+	)) + "</p>"
+
+	page, err := s.api.CreateRootPage(ctx, spaceKey, s.manifestPage, body)
+	if err != nil {
+		var status *confluence.StatusError
+		if errors.As(err, &status) && (status.StatusCode == http.StatusBadRequest || errors.Is(err, confluence.ErrConflict)) {
+			if contentID, backend, findErr := s.pageManifest(ctx, spaceKey); findErr == nil {
+				return contentID, backend, false, nil
+			}
+		}
+		return "", 0, false, fmt.Errorf("unable to create the manifest page %q in space %q: %w", s.manifestPage, spaceKey, err)
+	}
+
+	backend, err := s.pageBackend(ctx, spaceKey)
+	if err != nil {
+		return "", 0, false, err
+	}
+
+	logctx.From(ctx).Info().Msgf("created manifest page %q (%s) in space %q", s.manifestPage, page.ID, spaceKey)
+
+	return page.ID, backend, true, nil
+}
+
+// IsPageID reports whether a manifest page given as page is looked up as a
+// page id before it is looked up as a title: it is digits alone.
+func IsPageID(page string) bool {
+	page = strings.TrimSpace(page)
+	for _, r := range page {
 		if r < '0' || r > '9' {
 			return false
 		}
 	}
 
-	return s != ""
+	return page != ""
 }
 
 // list fetches every property from whichever backend holds this space's
@@ -1247,15 +1340,30 @@ func (s *Store) load(ctx context.Context, spaceKey string) (*spaceState, error) 
 	case s.manifestPage != "":
 		state.contentID, state.backend, err = s.pageManifest(ctx, spaceKey)
 		var missing *MissingPageError
-		if s.manifestPageOptional && errors.As(err, &missing) {
-			logctx.From(ctx).Warn().Msgf(
-				"manifest page %q is not a page in space %q: publishing there untracked; "+
-					"the page mapping is saved only if this run publishes that page",
-				s.manifestPage, spaceKey,
-			)
-			state.untracked = true
-			s.spaces[spaceKey] = state
-			return state, nil
+		if errors.As(err, &missing) {
+			switch {
+			case s.missingPage == MissingPageCreate && !IsPageID(s.manifestPage):
+				// Created at Save rather than here, so that a document or
+				// parent of the page's title publishes as any page does.
+				what := "it is created when the page mapping is saved"
+				if s.readOnly {
+					what = "it would be created"
+				}
+				logctx.From(ctx).Info().Msgf("manifest page %q is not a page in space %q: %s", s.manifestPage, spaceKey, what)
+				state.createAtSave = true
+				s.spaces[spaceKey] = state
+				return state, nil
+
+			case s.missingPage == MissingPageUntracked:
+				logctx.From(ctx).Warn().Msgf(
+					"manifest page %q is not a page in space %q: publishing there untracked; "+
+						"the page mapping is saved only if this run publishes that page",
+					s.manifestPage, spaceKey,
+				)
+				state.untracked = true
+				s.spaces[spaceKey] = state
+				return state, nil
+			}
 		}
 		if err != nil {
 			return nil, err
@@ -2309,7 +2417,7 @@ func (s *Store) Save(ctx context.Context) error {
 	for _, spaceKey := range s.sortedSpaces() {
 		state := s.spaces[spaceKey]
 
-		if state.untracked {
+		if state.untracked || state.createAtSave {
 			attached, err := s.attachLatePage(ctx, spaceKey, state)
 			if err != nil {
 				errs = append(errs, err)

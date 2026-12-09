@@ -416,6 +416,12 @@ func publishFlags(config *configFile) []cli.Flag {
 			Usage:   "publish to a space where the --manifest-page page does not exist untracked, with a warning, instead of failing. The mapping is saved if the run publishes that page itself. With --no-overwrite, every existing page in such a space is skipped on every run until the page exists. Requires --manifest-page.",
 			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_MANIFEST_PAGE_OPTIONAL"), config.value("manifest-page-optional")),
 		},
+		&cli.BoolFlag{
+			Name:    "manifest-page-create",
+			Value:   false,
+			Usage:   "track a space where the --manifest-page page does not exist from the first run, and create the page at its top level when the mapping is saved, unless the run published it. A dry run only says it would. Requires --manifest-page, given as a title; excludes --manifest-page-optional.",
+			Sources: cli.NewValueSourceChain(cli.EnvVar("MARK_MANIFEST_PAGE_CREATE"), config.value("manifest-page-create")),
+		},
 		&cli.StringFlag{
 			Name:    "manifest-prefix",
 			Value:   "mark.manifest",

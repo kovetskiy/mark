@@ -409,6 +409,7 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 			TrackPages:           cmd.Bool("track-pages"),
 			ManifestPage:         cmd.String("manifest-page"),
 			ManifestPageOptional: cmd.Bool("manifest-page-optional"),
+			ManifestPageCreate:   cmd.Bool("manifest-page-create"),
 			ManifestPrefix:       cmd.String("manifest-prefix"),
 			OnOrphan:             report.OnOrphan(cmd.String("on-orphan")),
 			OrphanUnder:          cmd.String("orphan-under"),

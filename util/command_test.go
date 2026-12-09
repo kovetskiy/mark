@@ -768,19 +768,32 @@ func TestATitleFlagOnTheCommandLineWins(t *testing.T) {
 	}
 }
 
-// TestManifestPageOptionalReachesTheRun: the flag, and its environment
-// variable, set TrackingConfig.ManifestPageOptional, which Run refuses
-// without a manifest page to be optional about.
-func TestManifestPageOptionalReachesTheRun(t *testing.T) {
-	noDefaultConfig(t)
+// TestManifestPageFlagsReachTheRun: each flag, from the command line, the
+// config file or the environment, sets its TrackingConfig field, which Run
+// refuses without a manifest page.
+func TestManifestPageFlagsReachTheRun(t *testing.T) {
+	for _, tc := range []struct {
+		flag, env, want string
+	}{
+		{"manifest-page-optional", "MARK_MANIFEST_PAGE_OPTIONAL",
+			"--manifest-page-optional (Tracking.ManifestPageOptional) requires --manifest-page (Tracking.ManifestPage)"},
+		{"manifest-page-create", "MARK_MANIFEST_PAGE_CREATE",
+			"--manifest-page-create (Tracking.ManifestPageCreate) requires --manifest-page (Tracking.ManifestPage)"},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			noDefaultConfig(t)
+			args := []string{"publish", "--compile-only", "--track-pages", "--files", "none.md"}
 
-	_, _, err := runMark(t, "publish", "--compile-only", "--track-pages",
-		"--manifest-page-optional", "--files", "none.md")
-	require.Error(t, err)
-	assert.ErrorContains(t, err,
-		"--manifest-page-optional (Tracking.ManifestPageOptional) requires --manifest-page (Tracking.ManifestPage)")
+			_, _, err := runMark(t, append(args, "--"+tc.flag)...)
+			assert.ErrorContains(t, err, tc.want)
 
-	t.Setenv("MARK_MANIFEST_PAGE_OPTIONAL", "true")
-	_, _, err = runMark(t, "publish", "--compile-only", "--track-pages", "--files", "none.md")
-	assert.ErrorContains(t, err, "--manifest-page-optional (Tracking.ManifestPageOptional)")
+			config := writeConfig(t, t.TempDir(), "mark.toml", tc.flag+" = true\n")
+			_, _, err = runMark(t, append(args, "--config", config)...)
+			assert.ErrorContains(t, err, tc.want)
+
+			t.Setenv(tc.env, "true")
+			_, _, err = runMark(t, args...)
+			assert.ErrorContains(t, err, tc.want)
+		})
+	}
 }
