@@ -171,6 +171,26 @@ func TestRenderSVGScalesWhatThePageShowsAndNotTheFile(t *testing.T) {
 	assert.Equal(t, plainWidth*2, scaledWidth, "the page shows it twice as wide")
 }
 
+// TestRenderZeroScaleIsTheDefault: a caller that never set the scale gets
+// what --d2-scale gives by default, the same attachment as at scale 1.
+func TestRenderZeroScaleIsTheDefault(t *testing.T) {
+	for _, output := range []imageformat.Format{imageformat.PNG, imageformat.SVG} {
+		t.Run(string(output), func(t *testing.T) {
+			one, err := Render(context.Background(), "example", []byte(diagram), Options{Output: output, Browser: browser, InputPath: "-", Scale: 1.0})
+			require.NoError(t, err)
+
+			zero, err := Render(context.Background(), "example", []byte(diagram), Options{Output: output, Browser: browser, InputPath: "-"})
+			require.NoError(t, err)
+
+			assert.Equal(t, one.Checksum, zero.Checksum)
+			assert.Equal(t, one.Filename, zero.Filename)
+			assert.Equal(t, one.Width, zero.Width)
+			assert.Equal(t, one.Height, zero.Height)
+			assert.NotEmpty(t, zero.Width)
+		})
+	}
+}
+
 // TestRenderSVGAndPNGAreDifferentAttachments pins that publishing the same
 // diagram both ways cannot be mistaken for publishing it once.
 func TestRenderSVGAndPNGAreDifferentAttachments(t *testing.T) {

@@ -37,7 +37,7 @@ type Options struct {
 	MermaidBundle bool
 	// D2Output is the image a diagram is published as, PNG (the default)
 	// or SVG. D2Scale multiplies the pixels of a PNG one and the size the
-	// page displays an SVG one at.
+	// page displays an SVG one at; zero is 1.
 	D2Output imageformat.Format
 	D2Scale  float64
 	// D2BundleRemote allows a diagram to have mark fetch a URL it names and
