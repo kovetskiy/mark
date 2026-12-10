@@ -23,6 +23,28 @@ func IsScale(scale float64) bool {
 	return scale > 0 && !math.IsInf(scale, 0)
 }
 
+// IsScaleOrDefault is IsScale for a field whose zero value means the
+// renderer's default.
+func IsScaleOrDefault(scale float64) bool {
+	return scale == 0 || IsScale(scale)
+}
+
+// ScaleOrDefault is the scale a renderer draws at: scale itself, or def when
+// scale is zero. Anything else that is not a scale is refused, naming the
+// renderer kind it was meant for.
+func ScaleOrDefault(kind string, scale, def float64) (float64, error) {
+	switch {
+	case scale == 0:
+		return def, nil
+	case !IsScale(scale):
+		return 0, fmt.Errorf(
+			"invalid %s scale %v: expected a finite number greater than 0, or 0 for the default", kind, scale,
+		)
+	}
+
+	return scale, nil
+}
+
 // ImageAlign returns align trimmed and lowercased, and whether that is "left",
 // "center" or "right".
 func ImageAlign(align string) (string, bool) {

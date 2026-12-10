@@ -218,14 +218,11 @@ func Render(ctx context.Context, title string, d2Diagram []byte, options Options
 		return attachment.Attachment{}, err
 	}
 
-	if options.Scale == 0 {
-		options.Scale = defaultScale
+	scale, err := rendercheck.ScaleOrDefault("d2", options.Scale, defaultScale)
+	if err != nil {
+		return attachment.Attachment{}, err
 	}
-	if !rendercheck.IsScale(options.Scale) {
-		return attachment.Attachment{}, fmt.Errorf(
-			"invalid d2 scale %v: expected a finite number greater than 0, or 0 for the default", options.Scale,
-		)
-	}
+	options.Scale = scale
 
 	switch options.Output {
 	case imageformat.PNG, "":

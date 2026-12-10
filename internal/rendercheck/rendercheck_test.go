@@ -16,6 +16,23 @@ func TestIsScale(t *testing.T) {
 	}
 }
 
+func TestScaleOrDefault(t *testing.T) {
+	scale, err := ScaleOrDefault("d2", 0, 2)
+	assert.NoError(t, err)
+	assert.Equal(t, 2.0, scale, "zero is the default")
+	assert.True(t, IsScaleOrDefault(0))
+
+	scale, err = ScaleOrDefault("d2", 0.5, 2)
+	assert.NoError(t, err)
+	assert.Equal(t, 0.5, scale)
+
+	for _, bad := range []float64{-1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		_, err := ScaleOrDefault("d2", bad, 2)
+		assert.ErrorContains(t, err, "invalid d2 scale", bad)
+		assert.False(t, IsScaleOrDefault(bad), bad)
+	}
+}
+
 func TestImageAlign(t *testing.T) {
 	align, ok := ImageAlign(" Center ")
 	assert.True(t, ok)
