@@ -222,7 +222,9 @@ func Render(ctx context.Context, title string, d2Diagram []byte, options Options
 		options.Scale = defaultScale
 	}
 	if !rendercheck.IsScale(options.Scale) {
-		return attachment.Attachment{}, fmt.Errorf("d2 scale %v is not a finite number greater than 0", options.Scale)
+		return attachment.Attachment{}, fmt.Errorf(
+			"invalid d2 scale %v: expected a finite number greater than 0, or 0 for the default", options.Scale,
+		)
 	}
 
 	switch options.Output {
