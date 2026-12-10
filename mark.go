@@ -303,7 +303,10 @@ func (e *ConfigError) Error() string {
 		name = e.Field
 	}
 
-	msg := name + " " + e.Reason
+	msg := name
+	if e.Reason != "" {
+		msg += " " + e.Reason
+	}
 	if e.Err != nil {
 		msg += ": " + e.Err.Error()
 	}
@@ -354,8 +357,7 @@ func (e *LinkConfigError) configError() *ConfigError {
 	return &ConfigError{Field: e.Field, Fields: e.Fields, Reason: e.Reason, Err: e.Err, name: e.name}
 }
 
-// linkFlags fills LinkConfigError.Flag, which it has carried since before
-// SettingName named settings.
+// linkFlags fills LinkConfigError.Flag for callers that read it.
 var linkFlags = map[string]string{
 	"Links.CheckLinks":          "--check-links",
 	"Links.CheckLinksWarnOnly":  "--check-links-warn-only",
@@ -1127,7 +1129,7 @@ func Run(ctx context.Context, config Config) (err error) {
 	// A document the staged root does not contain is refused before any is
 	// published, rather than part way through the run.
 	for _, in := range inputs {
-		if _, err := config.Links.checkStaged(config.names(), in.file); err != nil {
+		if _, err := config.Links.checkStaged(n, in.file); err != nil {
 			return err
 		}
 	}

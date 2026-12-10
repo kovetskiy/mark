@@ -2,6 +2,7 @@ package mark
 
 import (
 	"context"
+	"errors"
 	"math"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"testing/fstest"
 
 	"github.com/kovetskiy/mark/v17/attachment"
+	"github.com/kovetskiy/mark/v17/page"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -228,4 +230,35 @@ func TestConfigErrorKeepsItsCause(t *testing.T) {
 	err := Run(context.Background(), config)
 	require.ErrorIs(t, err, ErrPartialPattern)
 	assert.Equal(t, 1, strings.Count(err.Error(), ErrPartialPattern.Error()), err.Error())
+}
+
+// TestConfigErrorMessage: the message is the setting as named, then Reason,
+// then the cause, leaving out what is empty; and errors.Is reaches the cause.
+func TestConfigErrorMessage(t *testing.T) {
+	cause := page.ErrScopeNotFound
+
+	cases := map[string]struct {
+		err  error
+		want string
+	}{
+		"field alone":           {&ConfigError{Field: "Page.Space"}, "Page.Space"},
+		"field and reason":      {&ConfigError{Field: "Page.Space", Reason: "is not set"}, "Page.Space is not set"},
+		"field and cause":       {&ConfigError{Field: "Page.Space", Err: cause}, "Page.Space: " + cause.Error()},
+		"reason and cause":      {&ConfigError{Field: "Page.Space", Reason: "is bad", Err: cause}, "Page.Space is bad: " + cause.Error()},
+		"fields are not listed": {&ConfigError{Field: "A", Fields: []string{"B"}, Reason: "requires B"}, "A requires B"},
+		"named":                 {namer(strings.ToUpper).refuse("a", cause, "needs %s", setting("b")), "A needs B: " + cause.Error()},
+		"unnamed falls back":    {namer(func(string) string { return "" }).refuse("a", nil, "is bad"), "a is bad"},
+		"link error":            {&LinkConfigError{Field: "Links.SourceRoot", Flag: "--links-source-root", Reason: "is bad", Err: cause}, "Links.SourceRoot is bad: " + cause.Error()},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.EqualError(t, tc.err, tc.want)
+
+			var refused *ConfigError
+			require.ErrorAs(t, tc.err, &refused)
+			assert.Equal(t, tc.want, refused.Error())
+			assert.Equal(t, strings.Contains(tc.want, cause.Error()), errors.Is(tc.err, cause))
+		})
+	}
 }
