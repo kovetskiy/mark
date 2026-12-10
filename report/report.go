@@ -43,7 +43,7 @@ func ParseFormat(value string) (Format, error) {
 		return FormatGitHub, nil
 	default:
 		return "", fmt.Errorf(
-			"unknown --output-format value %q: expected %s, %s or %s",
+			"unknown report format %q: expected %s, %s or %s",
 			value, FormatURL, FormatJSON, FormatGitHub,
 		)
 	}
@@ -157,7 +157,7 @@ func ParseOnOrphan(value string) (OnOrphan, error) {
 		return OnOrphanDelete, nil
 	default:
 		return "", fmt.Errorf(
-			"unknown --on-orphan value %q: expected %s, %s or %s",
+			"unknown orphan action %q: expected %s, %s or %s",
 			value, OnOrphanReport, OnOrphanArchive, OnOrphanDelete,
 		)
 	}

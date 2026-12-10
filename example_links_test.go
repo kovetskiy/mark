@@ -67,7 +67,7 @@ func ExamplePublishConfig_Validate() {
 
 	fmt.Println(config.Validate())
 	// Output:
-	// Links.StagedRoot (--links-staged-root) requires Links.SourceRoot (--links-source-root): one says where documents are read, the other where their links were written, and neither means anything alone
+	// Links.StagedRoot requires Links.SourceRoot: one says where documents are read, the other where their links were written, and neither means anything alone
 }
 
 // A refused link setting names the field and its flag, so a caller can say

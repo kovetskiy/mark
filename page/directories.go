@@ -17,6 +17,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// ErrRootCoversNoFiles is the error BuildHierarchy wraps when the root it is
+// given lies above none of the files.
+var ErrRootCoversNoFiles = errors.New("covers none of the files")
+
 // BuildHierarchy lays the run's files out under root, the
 // --parents-from-path-root the flags name, or when that is empty under the one
 // the --files pattern implies. The files it lays out none of are Outside, for
@@ -35,10 +39,8 @@ func BuildHierarchy(root, pattern string, files []string, titles TitleResolver) 
 	// the rest of the run carries on.
 	outside := hierarchy.Outside()
 	if explicitRoot != "" && len(files) > 0 && len(outside) == len(files) {
-		return nil, fmt.Errorf(
-			"--parents-from-path-root %q covers none of the files: it has to be a directory the --files pattern lies under",
-			explicitRoot,
-		)
+		return nil, fmt.Errorf("hierarchy root %q %w: it has to be a directory the files lie under",
+			explicitRoot, ErrRootCoversNoFiles)
 	}
 
 	return hierarchy, nil

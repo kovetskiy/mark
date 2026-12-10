@@ -42,7 +42,7 @@ func ExampleRenderingConfig_attachmentRoot() {
 	// Output:
 	// default: <nil>
 	// document: true
-	// unable to compile markdown: line 2, col 1: outside the project: "../other-doc/diagram.png" resolves to other-doc/diagram.png, which is outside the document's directory "guide": Rendering.AttachmentRoot (--attachment-root) is "document"
+	// unable to compile markdown: line 2, col 1: outside the project: "../other-doc/diagram.png" resolves to other-doc/diagram.png, which is outside the document's directory "guide": Rendering.AttachmentRoot is "document"
 }
 
 // A directory root has to exist, which Validate checks before anything is
@@ -63,5 +63,5 @@ func ExamplePublishConfig_Validate_attachmentRoot() {
 	}
 	// Output:
 	// true
-	// invalid Rendering.AttachmentRoot (--attachment-root): attachment root "no-such-directory" is not a usable directory
+	// Rendering.AttachmentRoot is not usable: attachment root "no-such-directory" is not a usable directory
 }

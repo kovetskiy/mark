@@ -137,8 +137,7 @@ func TestDocumentsAloneNeedARootToBeLaidOut(t *testing.T) {
 
 	err := Run(context.Background(), config)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "ParentsFromPathRoot")
-	assert.Contains(t, err.Error(), "--parents-from-path-root")
+	assert.Contains(t, err.Error(), "ParentsFromPath with only Documents requires ParentsFromPathRoot")
 	assert.Equal(t, 0, countPagesTitled(t, server, "Users"))
 }
 

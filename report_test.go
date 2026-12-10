@@ -140,7 +140,7 @@ func TestOutputFormatRejectsAnUnknownValue(t *testing.T) {
 		"a.md": outHeader + "<!-- Title: A -->\n\nA.\n",
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "output-format")
+	assert.Contains(t, err.Error(), "Report.OutputFormat")
 }
 
 // TestOutputFormatGitHubReportsOrphanActions.

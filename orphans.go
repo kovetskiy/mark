@@ -79,6 +79,10 @@ func handleOrphans(
 		}
 
 		scopeID, err := page.ResolveScope(ctx, api, space, config.Tracking.OrphanUnder)
+		if errors.Is(err, page.ErrScopeNotFound) {
+			return config.names().refuse("Tracking.OrphanUnder", page.ErrScopeNotFound,
+				"names %q in space %q", strings.TrimSpace(config.Tracking.OrphanUnder), space)
+		}
 		if err != nil {
 			return err
 		}

@@ -46,8 +46,10 @@ import (
 type Root struct {
 	fsys fs.FS
 
-	// boundary is what checkAttachment and CheckReadable hold a file to.
-	boundary Boundary
+	// boundary is what checkAttachment and CheckReadable hold a file to;
+	// boundaryName is how their refusals name the setting that drew it.
+	boundary     Boundary
+	boundaryName string
 
 	// includePath is --include-path as given; includeDir is it made absolute
 	// for a Root reading from an fs.FS, where an absolute name is one under it.
@@ -136,6 +138,14 @@ func (r Root) OnDisk(name string) bool {
 // instead.
 func (r Root) WithBoundary(b Boundary) Root {
 	r.boundary = b
+
+	return r
+}
+
+// WithBoundaryName is r with its refusals naming the setting that drew its
+// Boundary name, rather than "Rendering.AttachmentRoot".
+func (r Root) WithBoundaryName(name string) Root {
+	r.boundaryName = name
 
 	return r
 }
@@ -401,7 +411,7 @@ func (r Root) ReadHead(name string, n int) ([]byte, error) {
 // describes.
 func (r Root) CheckReadable(base, reference string) error {
 	if r.fsys == nil {
-		return r.boundary.checkReadable(base, reference)
+		return r.boundary.checkReadable(base, reference, r.boundaryName)
 	}
 
 	if r.OnDisk(reference) {
@@ -489,7 +499,7 @@ func CheckWithin(dir, path string) error {
 // checkAttachment holds an attachment to r's boundary.
 func (r Root) checkAttachment(base, name string) error {
 	if r.fsys == nil {
-		return r.boundary.checkAttachmentPath(base, name)
+		return r.boundary.checkAttachmentPath(base, name, r.boundaryName)
 	}
 
 	return r.holdInFS(base, filepath.Join(base, name), name)
@@ -512,7 +522,7 @@ func (r Root) narrow(base, joined, named string) error {
 	// A name under the include path is on disk, outside every directory of
 	// the fs.FS.
 	if r.OnDisk(joined) {
-		return r.boundary.outside(base, named, filepath.ToSlash(joined))
+		return r.boundary.outside(base, named, filepath.ToSlash(joined), r.boundaryName)
 	}
 
 	file, ok := r.inFSDir(base, joined)
@@ -520,7 +530,7 @@ func (r Root) narrow(base, joined, named string) error {
 		return nil
 	}
 
-	return r.boundary.outside(base, named, file)
+	return r.boundary.outside(base, named, file, r.boundaryName)
 }
 
 // inFSDir reports whether joined is inside the directory dir of the fs.FS,

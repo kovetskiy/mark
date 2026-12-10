@@ -165,7 +165,8 @@ together, each must be a directory, and a document outside the staged root is
 refused before anything is published rather than resolved against wherever it
 happens to be. In a Go program they are `LinkConfig.StagedRoot` and
 `LinkConfig.SourceRoot`. `PublishConfig.Validate` refuses the link settings
-`Run` would, as a `*LinkConfigError` naming the field and its flag; which
+`Run` would, as a `*LinkConfigError` naming the field, which `errors.As` also
+finds as a `*mark.ConfigError`; which
 documents sit under the staged root is only known once they are named, so
 `Publisher.Publish` refuses one outside it on its own.
 

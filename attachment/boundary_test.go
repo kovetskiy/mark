@@ -89,14 +89,17 @@ func TestBoundaryRefusalNamesTheSettingAndTheDirectory(t *testing.T) {
 	require.ErrorIs(t, err, ErrOutsideProject)
 	assert.Equal(t, ErrOutsideProject.Error()+`: "../other-doc/file.pdf" resolves to `+file+
 		`, which is outside both "`+docs+`" and the directory mark is running in, the default boundary, `+
-		`which Rendering.AttachmentRoot (--attachment-root) "document" narrows and never widens; `+
+		`which Rendering.AttachmentRoot "document" narrows and never widens; `+
 		`publish from a directory that contains it`, err.Error())
 
 	err = Root{}.WithBoundary("images").CheckReadable(".", "notes.pdf")
 	require.ErrorIs(t, err, ErrOutsideProject)
 	assert.Equal(t, ErrOutsideProject.Error()+`: "notes.pdf" resolves to `+filepath.Join(docs, "notes.pdf")+
 		`, which is outside "`+filepath.Join(docs, "images")+
-		`", the directory Rendering.AttachmentRoot (--attachment-root) names`, err.Error())
+		`", the directory Rendering.AttachmentRoot names`, err.Error())
+
+	err = Root{}.WithBoundary("images").WithBoundaryName("--attachment-root").CheckReadable(".", "notes.pdf")
+	assert.ErrorContains(t, err, "the directory --attachment-root names", "the caller names the setting")
 
 	_, err = ResolveLocalAttachment(Root{}.WithBoundary(BoundaryDocument), ".", "../other-doc/file.pdf")
 	require.ErrorIs(t, err, ErrOutsideProject)

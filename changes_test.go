@@ -759,7 +759,7 @@ func TestNoOverwriteRequiresTrackPages(t *testing.T) {
 	})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--track-pages")
+	assert.Contains(t, err.Error(), "Tracking.NoOverwrite requires Tracking.TrackPages")
 }
 
 // TestNoOverwriteSurvivesTheRunThatReportsIt covers the run after the warning,

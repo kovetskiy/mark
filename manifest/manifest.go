@@ -562,7 +562,23 @@ type MissingPageError struct {
 }
 
 func (e *MissingPageError) Error() string {
-	return fmt.Sprintf("--manifest-page names %q, which is not a page in space %q", e.Page, e.Space)
+	return fmt.Sprintf("manifest page %q is not a page in space %q", e.Page, e.Space)
+}
+
+// SharedPageError is the error a Store returns when the page SetManifestPage
+// names, by id, already keeps the manifest of another space of the run: one
+// page holds one space's manifest under a prefix, and two would overwrite
+// each other's.
+type SharedPageError struct {
+	// Page is the title or id the manifest page was given as.
+	Page string
+	// Space is the key of the space refused; Other keeps its manifest there.
+	Space, Other string
+}
+
+func (e *SharedPageError) Error() string {
+	return fmt.Sprintf("manifest page %q keeps the manifest of space %q, and this run also publishes to space %q",
+		e.Page, e.Other, e.Space)
 }
 
 // Untracked reports whether spaceKey, as loaded so far, is running untracked
@@ -1038,13 +1054,7 @@ func (s *Store) refuseSharedPage(spaceKey, contentID string) error {
 		if other == spaceKey || s.spaces[other].contentID != contentID {
 			continue
 		}
-		return fmt.Errorf(
-			"--manifest-page %q keeps the manifest of space %q, and this run also publishes to space %q: "+
-				"one page holds one space's manifest, and two would overwrite each other's. "+
-				"Name the page by title so each space finds a page of its own, "+
-				"or publish each space in a run of its own with its own --manifest-prefix",
-			s.manifestPage, other, spaceKey,
-		)
+		return &SharedPageError{Page: s.manifestPage, Space: spaceKey, Other: other}
 	}
 
 	return nil

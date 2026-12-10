@@ -64,14 +64,14 @@ func TestLinksRootFlags(t *testing.T) {
 }
 
 // TestLinksRootFlagRefusal: one root without the other is refused naming both
-// flags and the fields they set.
+// flags.
 func TestLinksRootFlagRefusal(t *testing.T) {
 	noDefaultConfig(t)
 
 	_, _, err := runMark(t, "--color", "never", "publish", "--compile-only",
 		"--links-staged-root", t.TempDir(), "--files", "missing.md")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "Links.StagedRoot (--links-staged-root) requires Links.SourceRoot (--links-source-root)")
+	assert.Contains(t, err.Error(), "--links-staged-root requires --links-source-root")
 }
 
 // TestLinksSourceRootCheckOnlyFlag: the check-only switch reaches the run from

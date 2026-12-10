@@ -161,7 +161,7 @@ func TestManifestPageOptionalRequiresManifestPage(t *testing.T) {
 			err := Run(context.Background(), config)
 			require.Error(t, err, "%q, tracking %v", page, track)
 			assert.Contains(t, err.Error(),
-				"--manifest-page-optional (Tracking.ManifestPageOptional) requires --manifest-page (Tracking.ManifestPage)",
+				"Tracking.ManifestPageOptional requires Tracking.ManifestPage",
 				"%q, tracking %v", page, track)
 		}
 	}
@@ -225,7 +225,7 @@ func TestManifestPageOptionalNoOverwriteWithoutTracking(t *testing.T) {
 
 	err := Run(context.Background(), config)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--no-overwrite requires --track-pages")
+	assert.Contains(t, err.Error(), "Tracking.NoOverwrite requires Tracking.TrackPages")
 	assert.Empty(t, pageIDTitled(t, server, "Guide"), "nothing was published")
 }
 

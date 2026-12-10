@@ -1047,7 +1047,7 @@ func TestManifestPageByIDRefusesASecondSpace(t *testing.T) {
 	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
 	err := store.Record(ctx, "OPS", other, "2", "B", "")
 	require.Error(t, err, "a second space on the same page is refused")
-	assert.Contains(t, err.Error(), "--manifest-page")
+	assert.Contains(t, err.Error(), "manifest page")
 	assert.Contains(t, err.Error(), `"DOCS"`)
 	assert.Contains(t, err.Error(), `"OPS"`)
 	require.NoError(t, store.Save(ctx))
@@ -1089,7 +1089,7 @@ func TestManifestPageMustExist(t *testing.T) {
 
 	err := store.Record(ctx, "DOCS", "a.md", "1", "T", "")
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--manifest-page")
+	assert.Contains(t, err.Error(), "manifest page")
 	assert.Contains(t, err.Error(), "Nowhere")
 
 	var missing *manifest.MissingPageError
