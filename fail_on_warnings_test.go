@@ -60,6 +60,38 @@ func TestFailOnWarningsFailsTheRunAfterTheReport(t *testing.T) {
 	}
 }
 
+// TestFailOnWarningsPublishesEveryDocument: a warned document does not stop
+// the ones after it, in a real run or a dry run; the run fails at the end.
+func TestFailOnWarningsPublishesEveryDocument(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   ModeConfig
+		status report.Status
+	}{
+		{"publish", ModeConfig{}, report.StatusPublished},
+		{"dry run", ModeConfig{DryRun: true}, report.StatusWouldPublish},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runReport(t, report.FormatJSON, map[string]string{
+				"a.md": lateLabel,
+				"b.md": outHeader + "<!-- Title: B -->\n\nText.\n",
+			}, func(config *Config) {
+				failOnWarnings()(config)
+				config.Mode = tc.mode
+			})
+			require.ErrorAs(t, err, new(*WarningsError))
+
+			var got report.Report
+			require.NoError(t, json.Unmarshal([]byte(out), &got), out)
+			require.Len(t, got.Pages, 2)
+			for _, page := range got.Pages {
+				assert.Equal(t, tc.status, page.Status, page.File)
+			}
+			assert.Equal(t, 1, got.FailedOnWarnings)
+		})
+	}
+}
+
 // TestFailOnWarningsAllowsAKind: a warning of an allowed kind does not fail
 // the run, and is still reported; an empty entry, as a stray comma leaves,
 // is passed over.
