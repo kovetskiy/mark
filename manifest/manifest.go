@@ -616,7 +616,7 @@ func (e *MissingPageError) Error() string {
 }
 
 // Untracked reports whether spaceKey, as loaded so far, is running untracked
-// because its manifest page is missing; see SetManifestPageOptional. A space
+// because its manifest page is missing; see MissingPageUntracked. A space
 // not loaded yet is not, and neither is any space of a nil Store, which tracks
 // nothing to begin with.
 func (s *Store) Untracked(spaceKey string) bool {

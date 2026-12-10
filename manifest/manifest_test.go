@@ -1279,6 +1279,37 @@ func TestManifestPageCreateForbidden(t *testing.T) {
 	assert.Empty(t, store.HoldingPage("DOCS"))
 }
 
+// TestManifestPageCreateEachSpace: each space whose manifest page is missing
+// gets a page of its own, in that space, and one the run only read from gets
+// none.
+func TestManifestPageCreateEachSpace(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	for _, key := range []string{"DOCS", "OPS", "READ"} {
+		home := server.AddPage(key, "Home", "page", "")
+		server.SetHomepage(key, home.ID)
+	}
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+	require.NoError(t, store.Record(ctx, "OPS", "b.md", "2", "B", ""))
+	_, _, err := store.Lookup(ctx, "READ", "c.md")
+	require.NoError(t, err)
+	require.NoError(t, store.Save(ctx))
+
+	for key, path := range map[string]string{"DOCS": "a.md", "OPS": "b.md"} {
+		pageID := store.HoldingPage(key)
+		require.NotEmpty(t, pageID, key)
+		created := server.Page(pageID)
+		assert.Equal(t, key, created.SpaceKey)
+		assert.Equal(t, "Team Handbook", created.Title)
+		assert.NotNil(t, shardOf(server, pageID, path), key)
+	}
+	assert.NotEqual(t, store.HoldingPage("DOCS"), store.HoldingPage("OPS"))
+	assert.Empty(t, store.HoldingPage("READ"))
+}
+
 // TestManifestPageCreateNothingRecorded: a run that recorded nothing has no
 // mapping to keep, and no page is created for it.
 func TestManifestPageCreateNothingRecorded(t *testing.T) {
