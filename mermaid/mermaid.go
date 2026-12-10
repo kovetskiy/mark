@@ -23,6 +23,7 @@ import (
 	"github.com/kovetskiy/mark/v17/imageformat"
 	"github.com/kovetskiy/mark/v17/internal/lazy"
 	"github.com/kovetskiy/mark/v17/internal/logctx"
+	"github.com/kovetskiy/mark/v17/internal/rendercheck"
 	"github.com/rs/zerolog"
 	"golang.org/x/mod/semver"
 	"golang.org/x/net/html"
@@ -552,24 +553,6 @@ func checkPNGBounds(svg string, scale float64) error {
 // scale: the same size as the one --mermaid-scale defaults to.
 const defaultScale = 1.0
 
-// normaliseScale gives the zero value its meaning and refuses what is not a
-// scale. Zero is a caller that never set the field, and is drawn at the default
-// rather than at nothing. Everything else has to be a finite number above
-// zero: NaN fails every comparison, so a check written as "<= 0" lets it
-// through to the screenshot, and an infinite scale passes one outright.
-func normaliseScale(scale float64) (float64, error) {
-	switch {
-	case scale == 0:
-		return defaultScale, nil
-	case !(scale > 0) || math.IsInf(scale, 0):
-		return 0, fmt.Errorf(
-			"invalid mermaid scale %v: expected a finite number greater than 0, or 0 for the default", scale,
-		)
-	}
-
-	return scale, nil
-}
-
 // Options say how Render draws a diagram.
 type Options struct {
 	// Output is imageformat.PNG, the default when empty, or imageformat.SVG.
@@ -602,7 +585,7 @@ func (e *Engine) Render(ctx context.Context, title string, diagram []byte, optio
 func (e *Engine) renderPNGAttachment(ctx context.Context, title string, mermaidDiagram []byte, scale float64) (attachment.Attachment, error) {
 	logctx.From(ctx).Debug().Msgf("Rendering: %q", title)
 
-	scale, err := normaliseScale(scale)
+	scale, err := rendercheck.ScaleOrDefault("mermaid", scale, defaultScale)
 	if err != nil {
 		return attachment.Attachment{}, err
 	}
@@ -645,7 +628,7 @@ func (e *Engine) renderPNGAttachment(ctx context.Context, title string, mermaidD
 func (e *Engine) renderSVGAttachment(ctx context.Context, title string, mermaidDiagram []byte, bundle bool, scale float64) (attachment.Attachment, error) {
 	logctx.From(ctx).Debug().Msgf("Rendering SVG (bundle=%v): %q", bundle, title)
 
-	scale, err := normaliseScale(scale)
+	scale, err := rendercheck.ScaleOrDefault("mermaid", scale, defaultScale)
 	if err != nil {
 		return attachment.Attachment{}, err
 	}

@@ -29,9 +29,9 @@ type Options struct {
 
 	// MermaidOutput is the image a diagram is published as, PNG (the
 	// default) or SVG. MermaidScale multiplies the pixels of a PNG one and
-	// the size the page displays an SVG one at. MermaidBundle keeps the
-	// diagram's source inside the SVG it is published as, and applies to
-	// nothing else.
+	// the size the page displays an SVG one at; zero is 1. MermaidBundle
+	// keeps the diagram's source inside the SVG it is published as, and
+	// applies to nothing else.
 	MermaidOutput imageformat.Format
 	MermaidScale  float64
 	MermaidBundle bool
@@ -47,8 +47,8 @@ type Options struct {
 	// with, dagre or tala, in place of the one it names itself.
 	D2Layout string
 	// MathOutput is the image a formula is published as, PNG (the default)
-	// or SVG. MathScale multiplies the pixels of a PNG one, and is ignored
-	// for SVG.
+	// or SVG. MathScale multiplies the pixels of a PNG one, zero being 2,
+	// and is ignored for SVG.
 	MathOutput imageformat.Format
 	MathScale  float64
 

@@ -591,12 +591,6 @@ func (c Config) reportOutput() io.Writer {
 	return c.output()
 }
 
-// isScaleOrDefault is rendercheck.IsScale for a field whose zero value means
-// the renderer's default.
-func isScaleOrDefault(scale float64) bool {
-	return scale == 0 || rendercheck.IsScale(scale)
-}
-
 // resources are what one run starts and shuts down again: the browser and
 // mermaid engine its pictures are drawn in, each launched by the first picture
 // that needs it.
@@ -754,7 +748,7 @@ func (r RenderingConfig) validate() error {
 		{"d2", "D2Scale", r.D2Scale},
 		{"math", "MathScale", r.MathScale},
 	} {
-		if r.enabled(scale.feature) && !isScaleOrDefault(scale.value) {
+		if r.enabled(scale.feature) && !rendercheck.IsScaleOrDefault(scale.value) {
 			return fmt.Errorf(
 				"invalid %s %v: expected a finite number greater than 0, or 0 for the default, with the %s feature enabled",
 				scale.field, scale.value, scale.feature,
