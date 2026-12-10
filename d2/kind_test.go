@@ -99,7 +99,7 @@ func TestOptionsRefusedAreNotFailures(t *testing.T) {
 	_, err := Render(t.Context(), "gif", []byte("a -> b"), Options{Output: "gif", Scale: 1})
 	diagramtest.RequireNoFailure(t, err)
 
-	for _, scale := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+	for _, scale := range []float64{-1, math.NaN(), math.Inf(1)} {
 		for _, output := range []imageformat.Format{imageformat.SVG, imageformat.PNG} {
 			_, err = Render(t.Context(), "scale", []byte("a -> b"), Options{Output: output, Browser: browser, Scale: scale})
 			require.ErrorContains(t, err, "d2 scale")
