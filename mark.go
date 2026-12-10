@@ -569,8 +569,115 @@ type ReportConfig struct {
 	// one outside it. An empty result, or file itself, means the document is
 	// its own source. It is asked about each file once: for the report,
 	// except in the url format, which names no files, and for the *FileError
-	// of a file that fails, in every format.
+	// of a file that fails and each warning that fails the run under
+	// FailOnWarnings, in every format.
 	SourcePath func(file string) string
+
+	// FailOnWarnings fails a run whose report lists a warning of a kind
+	// AllowedWarnings does not name, as report.Report.Warnings lists them:
+	// once the report is written, Run returns a *WarningsError holding them,
+	// joined to the run's own error if it has one. A warning with no kind
+	// always fails it.
+	FailOnWarnings bool
+
+	// AllowedWarnings are the kinds of warning that do not fail the run under
+	// FailOnWarnings, such as report.WarningRename for a rename mark followed.
+	// Empty entries are ignored. A kind report.WarningKinds does not list, or
+	// any kind without FailOnWarnings, is refused before anything is
+	// published.
+	AllowedWarnings []report.WarningKind
+}
+
+// WarningsError is what Run returns under ReportConfig.FailOnWarnings when the
+// report carries warnings ReportConfig.AllowedWarnings does not allow. Find it
+// with errors.As: a run that also failed for another reason returns both,
+// joined.
+type WarningsError struct {
+	// Warnings are the warnings that failed the run, in the order the report
+	// lists them.
+	Warnings []report.Warning
+}
+
+// Error is a count, then a line for each warning naming where it is, as the
+// report does, and its kind.
+func (e *WarningsError) Error() string {
+	var b strings.Builder
+
+	noun := "warnings"
+	if len(e.Warnings) == 1 {
+		noun = "warning"
+	}
+	fmt.Fprintf(&b, "%d %s failed the run:", len(e.Warnings), noun)
+
+	for _, warning := range e.Warnings {
+		b.WriteString("\n  ")
+
+		if file, line := warning.Location(); file != "" {
+			b.WriteString(file)
+			if line > 0 {
+				fmt.Fprintf(&b, ":%d", line)
+			}
+			b.WriteString(": ")
+		}
+		if warning.Kind != "" {
+			b.WriteString(string(warning.Kind) + ": ")
+		}
+		b.WriteString(warning.Message)
+	}
+
+	return b.String()
+}
+
+// allowedWarnings checks the kinds AllowedWarnings names and returns them as a
+// set.
+func (c ReportConfig) allowedWarnings() (map[report.WarningKind]bool, error) {
+	allowed := map[report.WarningKind]bool{}
+	for _, kind := range c.AllowedWarnings {
+		// What a stray comma in a list leaves behind.
+		if strings.TrimSpace(string(kind)) == "" {
+			continue
+		}
+
+		parsed, err := report.ParseWarningKind(string(kind))
+		if err != nil {
+			return nil, fmt.Errorf("invalid Report.AllowedWarnings (--allow-warning): %w", err)
+		}
+		allowed[parsed] = true
+	}
+
+	// Refused rather than ignored: a run that passes would be read as having
+	// no warnings but the allowed ones.
+	if len(allowed) > 0 && !c.FailOnWarnings {
+		return nil, errors.New("Report.AllowedWarnings (--allow-warning) requires Report.FailOnWarnings (--fail-on-warnings): " +
+			"it names the warnings that do not fail the run, and without it none do")
+	}
+
+	return allowed, nil
+}
+
+// warningsError is the *WarningsError for the warnings of results that
+// allowed does not name, or nil when there are none or the run does not ask.
+// Each is given the source sourcePath names, as a *FileError is.
+func (c ReportConfig) warningsError(results *report.Report, allowed map[report.WarningKind]bool, sourcePath func(string) string) *WarningsError {
+	if !c.FailOnWarnings {
+		return nil
+	}
+
+	var failing []report.Warning
+	for _, warning := range results.Warnings() {
+		if allowed[warning.Kind] {
+			continue
+		}
+		if warning.File != "" {
+			warning.Source = report.SourceOf(warning.File, sourcePath)
+		}
+		failing = append(failing, warning)
+	}
+	if len(failing) == 0 {
+		return nil
+	}
+
+	return &WarningsError{Warnings: failing}
 }
 
 // output returns the configured writer, falling back to io.Discard so that
@@ -885,6 +992,11 @@ func Run(ctx context.Context, config Config) (err error) {
 		return err
 	}
 
+	allowedWarnings, err := config.Report.allowedWarnings()
+	if err != nil {
+		return err
+	}
+
 	// A value no run could use is reported before what else it needs, as
 	// OnOrphan is: adding --track-pages would only lead to this error next.
 	manifestPrefix, err := manifest.NormalizePropertyKeyPrefix(config.Tracking.ManifestPrefix)
@@ -1068,14 +1180,27 @@ func Run(ctx context.Context, config Config) (err error) {
 			results.SetSources(sourcePath)
 		}
 
+		// Decided before the report is written, so that it says the run
+		// failed; kept out of its errors, which would list the warnings again.
+		warningsErr := config.Report.warningsError(results, allowedWarnings, sourcePath)
+		if warningsErr != nil {
+			results.SetFailedOnWarnings(len(warningsErr.Warnings))
+		}
+
 		if writeErr := results.Write(config.reportOutput(), outputFormat); writeErr != nil {
 			if err == nil {
 				err = fmt.Errorf("unable to write the run report: %w", writeErr)
-
-				return
+			} else {
+				logctx.From(ctx).Error().Err(writeErr).Msg("unable to write the run report")
 			}
+		}
 
-			logctx.From(ctx).Error().Err(writeErr).Msg("unable to write the run report")
+		if warningsErr != nil {
+			if err == nil {
+				err = warningsErr
+			} else {
+				err = errors.Join(err, warningsErr)
+			}
 		}
 	}()
 
@@ -2486,9 +2611,20 @@ func (r *publishRun) warningsFor(file string) *report.Warnings {
 // the report. Some are found after that line is written -- an ac: link checked
 // at the end, a page that could not be ordered -- so the report is brought up
 // to date once, on the way out, however the run ends.
+//
+// A document can be warned about before it is reached, while another is
+// published or the run is laid out; if the run stops first, those are
+// recorded apart rather than lost.
 func (r *publishRun) flushWarnings() {
-	for file, warnings := range r.warnings {
-		r.results.SetWarnings(file, warnings.List())
+	for _, file := range slices.Sorted(maps.Keys(r.warnings)) {
+		warnings := r.warnings[file].List()
+		if r.results.StatusOf(file) == "" {
+			r.results.AddUnprocessed(warnings...)
+
+			continue
+		}
+
+		r.results.SetWarnings(file, warnings)
 	}
 }
 

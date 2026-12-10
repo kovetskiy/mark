@@ -174,7 +174,17 @@ type Report struct {
 	// mapping was not saved; see Untracked.
 	Untracked []Untracked `json:"untracked,omitempty"`
 
+	// Unprocessed are the warnings about documents the run recorded no
+	// outcome for, such as those after the file a run stopped on, found while
+	// another document was published or the run was laid out.
+	Unprocessed []Warning `json:"unprocessed,omitempty"`
+
 	Errors []string `json:"errors,omitempty"`
+
+	// FailedOnWarnings is how many warnings failed the run under
+	// mark.ReportConfig.FailOnWarnings. They are listed where they are about,
+	// not in Errors.
+	FailedOnWarnings int `json:"failedOnWarnings,omitempty"`
 }
 
 // Untracked is a space a run published to without its page manifest, allowed
@@ -232,6 +242,79 @@ func (r *Report) SetWarnings(file string, warnings []Warning) {
 
 		return
 	}
+}
+
+// AddUnprocessed records warnings about a document the run recorded no
+// outcome for.
+func (r *Report) AddUnprocessed(warnings ...Warning) {
+	if r == nil {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.Unprocessed = append(r.Unprocessed, warnings...)
+}
+
+// SetFailedOnWarnings records how many warnings failed the run.
+func (r *Report) SetFailedOnWarnings(count int) {
+	if r == nil {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.FailedOnWarnings = count
+}
+
+// Warnings returns every warning the report lists, in its order: document by
+// document, each document's in the order they were found, then the
+// unprocessed ones. Orphans, untracked spaces and skipped pages are outcomes,
+// recorded apart, and are not warnings. The warnings of a document that is
+// not synchronized are left out, as the github format leaves them out.
+func (r *Report) Warnings() []Warning {
+	if r == nil {
+		return nil
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	var warnings []Warning
+	for _, page := range r.Pages {
+		if !page.unsynchronized() {
+			warnings = append(warnings, page.warnings()...)
+		}
+	}
+
+	return append(warnings, r.Unprocessed...)
+}
+
+// unsynchronized is whether the page's document opted out of being published.
+func (p Page) unsynchronized() bool {
+	return p.Status == StatusSkipped && p.Reason == ReasonNotSynchronized
+}
+
+// warnings are the page's warnings, each naming the file it is about: one
+// naming none is about the page's document. A page given only messages
+// gives them without a kind.
+func (p Page) warnings() []Warning {
+	details := slices.Clone(p.WarningDetails)
+	if len(details) == 0 {
+		for _, message := range p.Warnings {
+			details = append(details, Warning{Message: message})
+		}
+	}
+
+	for i := range details {
+		if details[i].File == "" {
+			details[i].File, details[i].Source = p.File, p.Source
+		}
+	}
+
+	return details
 }
 
 // AddPage records what became of a document.
@@ -324,6 +407,10 @@ func (r *Report) SetSources(source func(file string) string) {
 	for i := range r.Orphans {
 		r.Orphans[i].Source = SourceOf(r.Orphans[i].File, source)
 	}
+
+	for i := range r.Unprocessed {
+		r.Unprocessed[i].Source = SourceOf(r.Unprocessed[i].File, source)
+	}
 }
 
 // SourceOf is what source names for file, or empty when that is file itself
@@ -391,7 +478,7 @@ func (r *Report) writeGitHub(w io.Writer) error {
 			}
 
 		case StatusSkipped:
-			if page.Reason == ReasonNotSynchronized {
+			if page.unsynchronized() {
 				continue
 			}
 
@@ -417,32 +504,16 @@ func (r *Report) writeGitHub(w io.Writer) error {
 		// at all, such as one left unchanged or only compiled -- the point of
 		// it is to be seen in the diff by somebody who is not reading the
 		// build log.
-		details := page.WarningDetails
-		if len(details) == 0 {
-			for _, message := range page.Warnings {
-				details = append(details, Warning{Message: message})
-			}
-		}
-
-		for _, warning := range details {
-			// A warning names the file it is about, or is about the document;
-			// either way it goes to that file's source when there is one.
-			about, source := warning.File, warning.Source
-			if about == "" {
-				about, source = page.File, page.Source
-			}
-			at := annotated(about, source)
-
-			// A line of the file mark read says nothing about where in the
-			// source it came from.
-			line := warning.Line
-			if at != about {
-				line = 0
-			}
-
-			if err := command(w, "warning", at, line, warning.Message); err != nil {
+		for _, warning := range page.warnings() {
+			if err := annotate(w, warning); err != nil {
 				return err
 			}
+		}
+	}
+
+	for _, warning := range r.Unprocessed {
+		if err := annotate(w, warning); err != nil {
+			return err
 		}
 	}
 
@@ -476,6 +547,13 @@ func (r *Report) writeGitHub(w io.Writer) error {
 	}
 
 	return nil
+}
+
+// annotate writes a warning against its location.
+func annotate(w io.Writer, warning Warning) error {
+	file, line := warning.Location()
+
+	return command(w, "warning", file, line, warning.Message)
 }
 
 // command writes one GitHub Actions workflow command.

@@ -416,8 +416,13 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 			NoOverwrite:          cmd.Bool("no-overwrite"),
 		},
 		Report: mark.ReportConfig{
-			OutputFormat: report.Format(cmd.String("output-format")),
+			OutputFormat:   report.Format(cmd.String("output-format")),
+			FailOnWarnings: cmd.Bool("fail-on-warnings"),
 		},
+	}
+	// Read and checked by mark.Run.
+	for _, kind := range cmd.StringSlice("allow-warning") {
+		config.Report.AllowedWarnings = append(config.Report.AllowedWarnings, report.WarningKind(kind))
 	}
 	if reportFile != nil {
 		config.Report.Output = reportFile

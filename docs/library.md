@@ -445,3 +445,8 @@ as `File`, and its `Source` as `Source` when that is not `Path`. Under
 `ContinueOnError` the run returns a
 `*mark.FilesFailedError` holding one for each, and `errors.Is` and `errors.As`
 reach each one's cause.
+
+`Report.FailOnWarnings` and `Report.AllowedWarnings` are
+[`--fail-on-warnings` and `--allow-warning`](publishing.md#failing-a-run-on-warnings).
+A run they fail returns a `*mark.WarningsError` holding the warnings, joined
+to the run's own error if it has one, so `errors.As` finds either.

@@ -9,6 +9,48 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// TestReportWarnings: the report's warnings come document by document, one
+// naming no file taking its document's and a page with only messages giving
+// them without a kind, then the unprocessed ones. Orphans are not warnings.
+func TestReportWarnings(t *testing.T) {
+	r := New()
+	r.AddPage(Page{File: "a.md", Source: "a.tmpl", WarningDetails: []Warning{
+		{Kind: WarningUnknownKey, Message: "one"},
+		{Kind: WarningInclude, File: "frag.md", Line: 2, Message: "two"},
+	}})
+	r.AddPage(Page{File: "b.md", Status: StatusPublished})
+	r.AddPage(Page{File: "c.md", Warnings: []string{"three"}})
+	r.AddUnprocessed(Warning{Kind: WarningPlacement, File: "d.md", Message: "four"})
+	r.AddOrphan(Orphan{File: "gone.md"})
+
+	assert.Equal(t, []Warning{
+		{Kind: WarningUnknownKey, File: "a.md", Source: "a.tmpl", Message: "one"},
+		{Kind: WarningInclude, File: "frag.md", Line: 2, Message: "two"},
+		{File: "c.md", Message: "three"},
+		{Kind: WarningPlacement, File: "d.md", Message: "four"},
+	}, r.Warnings())
+
+	assert.Nil(t, (*Report)(nil).Warnings())
+}
+
+// TestReportUnprocessedAndFailedOnWarnings: unprocessed warnings are in the
+// json report and annotated by the github one, which adds nothing for the
+// warnings having failed the run.
+func TestReportUnprocessedAndFailedOnWarnings(t *testing.T) {
+	r := New()
+	r.AddUnprocessed(Warning{Kind: WarningPlacement, File: "d.md", Line: 4, Message: "four"})
+	r.SetFailedOnWarnings(1)
+
+	var out strings.Builder
+	require.NoError(t, r.Write(&out, FormatJSON))
+	assert.Contains(t, out.String(), `"failedOnWarnings": 1`)
+	assert.Contains(t, out.String(), `"unprocessed": [`)
+
+	out.Reset()
+	require.NoError(t, r.Write(&out, FormatGitHub))
+	assert.Equal(t, "::warning file=d.md,line=4::four\n", out.String())
+}
+
 func TestParseFormat(t *testing.T) {
 	for value, expected := range map[string]Format{
 		"": FormatURL, "url": FormatURL, "json": FormatJSON,

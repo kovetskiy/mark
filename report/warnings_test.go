@@ -2,7 +2,11 @@ package report
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -10,6 +14,65 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// TestWarningKindsListsEveryKind: every WarningKind constant declared in
+// warnings.go is in WarningKinds, in the order declared, so that a kind added
+// there cannot be refused by --allow-warning.
+func TestWarningKindsListsEveryKind(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "warnings.go", nil, 0)
+	require.NoError(t, err)
+
+	var declared []WarningKind
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+
+		for _, spec := range gen.Specs {
+			value := spec.(*ast.ValueSpec)
+			if ident, ok := value.Type.(*ast.Ident); !ok || ident.Name != "WarningKind" {
+				continue
+			}
+
+			literal, err := strconv.Unquote(value.Values[0].(*ast.BasicLit).Value)
+			require.NoError(t, err)
+			declared = append(declared, WarningKind(literal))
+		}
+	}
+
+	require.NotEmpty(t, declared)
+	assert.Equal(t, declared, WarningKinds())
+	assert.Len(t, WarningKindNames(), len(declared))
+}
+
+func TestParseWarningKind(t *testing.T) {
+	for value, expected := range map[string]WarningKind{
+		"rename": WarningRename, " Unknown-Key ": WarningUnknownKey,
+	} {
+		kind, err := ParseWarningKind(value)
+		require.NoError(t, err, value)
+		assert.Equal(t, expected, kind, value)
+	}
+
+	for _, value := range []string{"", "renamed", "warning"} {
+		_, err := ParseWarningKind(value)
+		require.Error(t, err, value)
+		assert.ErrorContains(t, err, "expected one of unresolved-link, ", value)
+	}
+}
+
+// TestWarningLocation: a warning is located at its source, when it has one,
+// without the line of the file mark read.
+func TestWarningLocation(t *testing.T) {
+	file, line := Warning{File: "a.md", Line: 3}.Location()
+	assert.Equal(t, "a.md", file)
+	assert.Equal(t, 3, line)
+
+	file, line = Warning{File: "a.md", Source: "a.tmpl", Line: 3}.Location()
+	assert.Equal(t, "a.tmpl", file)
+	assert.Zero(t, line)
+}
 
 func TestWarningsRecordKindAndFile(t *testing.T) {
 	w := NewWarnings("docs/a.md")
