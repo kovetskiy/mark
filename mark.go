@@ -874,12 +874,12 @@ func (r RenderingConfig) validate(n namer) error {
 		feature, field string
 		value          float64
 	}{
-		{"mermaid", "MermaidScale", r.MermaidScale},
-		{"d2", "D2Scale", r.D2Scale},
-		{"math", "MathScale", r.MathScale},
+		{"mermaid", "Rendering.MermaidScale", r.MermaidScale},
+		{"d2", "Rendering.D2Scale", r.D2Scale},
+		{"math", "Rendering.MathScale", r.MathScale},
 	} {
 		if r.enabled(scale.feature) && !rendercheck.IsScaleOrDefault(scale.value) {
-			return n.refuse("Rendering."+scale.field, nil,
+			return n.refuse(scale.field, nil,
 				"is %v: expected a finite number greater than 0, or 0 for the default, with the %s feature enabled",
 				scale.value, scale.feature)
 		}

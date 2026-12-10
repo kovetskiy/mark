@@ -54,8 +54,11 @@ func TestConfigErrorsNameFieldsOnly(t *testing.T) {
 		"unknown feature": {
 			func(c *Config) { c.Rendering.Features = []string{"nonesuch"} }, "Rendering.Features", nil,
 		},
-		"d2 scale of zero": {
-			func(c *Config) { c.Rendering.Features = []string{"d2"} }, "Rendering.D2Scale", nil,
+		"negative d2 scale": {
+			func(c *Config) {
+				c.Rendering.Features = []string{"d2"}
+				c.Rendering.D2Scale = -1
+			}, "Rendering.D2Scale", nil,
 		},
 		"negative mermaid scale": {
 			func(c *Config) {
