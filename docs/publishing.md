@@ -363,12 +363,13 @@ mark publish --fail-on-warnings --allow-warning rename --output-format github --
 ```
 
 What fails the run is the warnings the report lists, each once: those of a
-document that failed and the `unprocessed` ones included. A run that also
-failed for another reason says both. Orphans, untracked spaces and pages
-skipped under `--no-overwrite` are outcomes, listed apart in the report, and do
-not fail it. The `json` report gives the number of warnings that failed the
-run as `failedOnWarnings`, and does not repeat them under `errors`, so `github`
-annotates each once.
+document that failed and the `unprocessed` ones included, but not those of a
+document that is not synchronized, which `github` does not annotate either. A
+run that also failed for another reason says both. Orphans, untracked spaces
+and pages skipped under `--no-overwrite` are outcomes, listed apart in the
+report, and do not fail it. The `json` report gives the number of warnings that
+failed the run as `failedOnWarnings`, and does not repeat them under `errors`,
+so `github` annotates each once.
 
 ### Writing the report to a file
 

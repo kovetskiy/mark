@@ -272,7 +272,8 @@ func (r *Report) SetFailedOnWarnings(count int) {
 // Warnings returns every warning the report lists, in its order: document by
 // document, each document's in the order they were found, then the
 // unprocessed ones. Orphans, untracked spaces and skipped pages are outcomes,
-// recorded apart, and are not warnings.
+// recorded apart, and are not warnings. The warnings of a document that is
+// not synchronized are left out, as the github format leaves them out.
 func (r *Report) Warnings() []Warning {
 	if r == nil {
 		return nil
@@ -283,10 +284,17 @@ func (r *Report) Warnings() []Warning {
 
 	var warnings []Warning
 	for _, page := range r.Pages {
-		warnings = append(warnings, page.warnings()...)
+		if !page.unsynchronized() {
+			warnings = append(warnings, page.warnings()...)
+		}
 	}
 
 	return append(warnings, r.Unprocessed...)
+}
+
+// unsynchronized is whether the page's document opted out of being published.
+func (p Page) unsynchronized() bool {
+	return p.Status == StatusSkipped && p.Reason == ReasonNotSynchronized
 }
 
 // warnings are the page's warnings, each naming the file it is about: one
@@ -470,7 +478,7 @@ func (r *Report) writeGitHub(w io.Writer) error {
 			}
 
 		case StatusSkipped:
-			if page.Reason == ReasonNotSynchronized {
+			if page.unsynchronized() {
 				continue
 			}
 

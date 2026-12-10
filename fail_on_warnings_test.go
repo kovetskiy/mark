@@ -136,6 +136,21 @@ func TestFailOnWarningsCountsWhatTheReportLists(t *testing.T) {
 	assert.Equal(t, got.Warnings[1:], results.Unprocessed)
 }
 
+// TestFailOnWarningsPassesOverAnUnsynchronizedDocument: the warnings of a
+// document that opted out of being published do not fail the run, as the
+// github format does not annotate them; the json report still lists them.
+func TestFailOnWarningsPassesOverAnUnsynchronizedDocument(t *testing.T) {
+	draft := outHeader + "<!-- Title: A -->\n<!-- Synchronized: false -->\n\nText.\n\n<!-- Label: late -->\n"
+
+	out, err := runReport(t, report.FormatGitHub, map[string]string{"a.md": draft}, failOnWarnings())
+	require.NoError(t, err)
+	assert.Empty(t, out)
+
+	out, err = runReport(t, report.FormatJSON, map[string]string{"a.md": draft}, failOnWarnings())
+	require.NoError(t, err)
+	assert.Contains(t, out, `"kind": "stranded-header"`)
+}
+
 // TestFailOnWarningsWithoutWarnings: a run with nothing to warn about passes.
 func TestFailOnWarningsWithoutWarnings(t *testing.T) {
 	_, err := runReport(t, report.FormatURL, map[string]string{
