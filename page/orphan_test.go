@@ -150,5 +150,5 @@ func TestResolveScopeNamingNothingIsErrScopeNotFound(t *testing.T) {
 
 	_, err := ResolveScope(t.Context(), api, "DOCS", "Nowhere")
 	require.ErrorIs(t, err, ErrScopeNotFound)
-	assert.EqualError(t, err, `--orphan-under names "Nowhere", which is not a page or folder in space "DOCS"`)
+	assert.EqualError(t, err, `orphan scope "Nowhere" is not a page or folder in space "DOCS"`)
 }

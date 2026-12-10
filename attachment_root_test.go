@@ -120,15 +120,15 @@ func TestAttachmentRootValidation(t *testing.T) {
 		config.Rendering.AttachmentRoot = root
 
 		err := config.Validate()
-		require.ErrorContains(t, err, "Rendering.AttachmentRoot (--attachment-root)", root)
+		require.ErrorContains(t, err, "Rendering.AttachmentRoot is not usable", root)
 
-		require.ErrorContains(t, Run(context.Background(), config), "Rendering.AttachmentRoot (--attachment-root)")
+		require.ErrorContains(t, Run(context.Background(), config), "Rendering.AttachmentRoot is not usable")
 
 		api := confluence.NewAPI(server.URL, confluence.Options{Username: "user", Password: "token"})
 		_, err = NewPublisher(context.Background(), api, PublishConfig{
 			Rendering: RenderingConfig{AttachmentRoot: root}, Output: io.Discard,
 		})
-		require.ErrorContains(t, err, "Rendering.AttachmentRoot (--attachment-root)")
+		require.ErrorContains(t, err, "Rendering.AttachmentRoot is not usable")
 	}
 }
 

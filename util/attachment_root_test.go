@@ -61,11 +61,12 @@ func TestAttachmentRootFlag(t *testing.T) {
 }
 
 // TestAttachmentRootFlagRefusal: a directory that is not there is refused
-// naming the flag and the field it sets.
+// naming the flag.
 func TestAttachmentRootFlagRefusal(t *testing.T) {
 	noDefaultConfig(t)
 
 	_, _, err := runMark(t, "--color", "never", "publish", "--compile-only",
 		"--attachment-root", filepath.Join(t.TempDir(), "missing"), "--files", "missing.md")
-	require.ErrorContains(t, err, "Rendering.AttachmentRoot (--attachment-root)")
+	require.ErrorContains(t, err, "--attachment-root is not usable")
+	require.NotContains(t, err.Error(), "Rendering.AttachmentRoot")
 }

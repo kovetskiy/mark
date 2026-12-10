@@ -49,7 +49,7 @@ func (c LinkChecks) Any() bool {
 	return c.Internal || c.Confluence || c.External
 }
 
-// ParseLinkChecks reads the values given to --check-links.
+// ParseLinkChecks reads the values of LinkConfig.CheckLinks, as --check-links gives them.
 func ParseLinkChecks(values []string) (LinkChecks, error) {
 	var checks LinkChecks
 
@@ -70,7 +70,7 @@ func ParseLinkChecks(values []string) (LinkChecks, error) {
 				checks.External = true
 			default:
 				return LinkChecks{}, fmt.Errorf(
-					"unknown --check-links value %q: expected %s, %s, %s or %s",
+					"unknown link check %q: expected %s, %s, %s or %s",
 					name, CheckInternal, CheckConfluence, CheckExternal, CheckAll,
 				)
 			}

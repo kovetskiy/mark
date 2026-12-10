@@ -79,6 +79,10 @@ func handleOrphans(
 		}
 
 		scopeID, err := page.ResolveScope(ctx, api, space, config.Tracking.OrphanUnder)
+		if errors.Is(err, page.ErrScopeNotFound) {
+			return config.names().refuse("Tracking.OrphanUnder", page.ErrScopeNotFound,
+				"names %q in space %q", strings.TrimSpace(config.Tracking.OrphanUnder), space)
+		}
 		if err != nil {
 			return err
 		}
@@ -300,8 +304,8 @@ func handleOrphans(
 // wording claims neither.
 func leaveOtherSpace(ctx context.Context, config Config, space, runSpace string, orphans []manifest.Orphan, results *report.Report) {
 	reason := fmt.Sprintf(
-		"space %q is not the run's space, %q; it is left for a run whose --space is %s, or to be removed by hand",
-		space, runSpace, space,
+		"space %q is not the run's space, %q; it is left for a run whose %s is %s, or to be removed by hand",
+		space, runSpace, config.names().name("Page.Space"), space,
 	)
 
 	paths := make([]string, 0, len(orphans))
@@ -316,8 +320,8 @@ func leaveOtherSpace(ctx context.Context, config Config, space, runSpace string,
 
 	logctx.From(ctx).Warn().Msgf(
 		"space %q: %d tracked page(s) were not published by this run and are left alone, still tracked, "+
-			"for a run whose --space is %s or to be removed by hand, since space %q is not the run's space, %q: %s",
-		space, len(paths), space, space, runSpace, strings.Join(paths, ", "),
+			"for a run whose %s is %s or to be removed by hand, since space %q is not the run's space, %q: %s",
+		space, len(paths), config.names().name("Page.Space"), space, space, runSpace, strings.Join(paths, ", "),
 	)
 }
 

@@ -169,7 +169,7 @@ func TestOnOrphanRequiresTrackPages(t *testing.T) {
 		},
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--track-pages")
+	assert.Contains(t, err.Error(), "Tracking.OnOrphan delete requires Tracking.TrackPages")
 }
 
 func TestOnOrphanRejectsAnUnknownAction(t *testing.T) {

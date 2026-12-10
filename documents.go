@@ -94,16 +94,15 @@ type Document struct {
 // FS: every file the document names would be refused, so it is refused
 // before anything is published. The FS's own root is its boundary, which
 // fs.Sub narrows.
-func (c RenderingConfig) checkDocumentRoot(doc Document) error {
+func (c RenderingConfig) checkDocumentRoot(n namer, doc Document) error {
 	if doc.FS == nil || !c.AttachmentRoot.NamesDirectory() {
 		return nil
 	}
 
-	return fmt.Errorf(
-		"Document %s reads its files from an FS, which %s %q, "+
-			"a directory on disk, cannot hold: narrow the FS with fs.Sub, or use attachment.BoundaryDocument",
-		doc.Path, attachmentRootSetting, string(c.AttachmentRoot),
-	)
+	return n.refuse("Rendering.AttachmentRoot", nil,
+		"%q is a directory on disk, which cannot hold the files of Document %s, "+
+			"read from an FS: narrow the FS with fs.Sub, or use attachment.BoundaryDocument",
+		string(c.AttachmentRoot), doc.Path)
 }
 
 // input is one document a run publishes: a file it reads, or a Document it
@@ -263,15 +262,18 @@ func (r *runInputs) has(file string) bool {
 // settings that would do nothing while seeming to, before anything is
 // published.
 func (c Config) checkDocuments(ctx context.Context) error {
+	n := c.names()
+
 	for _, doc := range c.Documents {
-		if err := c.Rendering.checkDocumentRoot(doc); err != nil {
+		if err := c.Rendering.checkDocumentRoot(n, doc); err != nil {
 			return err
 		}
 	}
 
 	if c.DocumentScope != "" && !c.Tracking.TrackPages {
-		return errors.New("DocumentScope requires Tracking.TrackPages: " +
-			"it names the documents in the page manifest, and nothing else keeps one")
+		return n.refuse("DocumentScope", nil,
+			"requires %s: it names the documents in the page manifest, and nothing else keeps one",
+			setting("Tracking.TrackPages"))
 	}
 
 	if len(c.DocumentKeys) > 0 {
@@ -279,25 +281,27 @@ func (c Config) checkDocuments(ctx context.Context) error {
 		// caller publishing some and naming the rest would remove those it
 		// left out.
 		if !c.Tracking.Partial || c.DocumentScope == "" {
-			return errors.New("DocumentKeys requires Tracking.Partial and a DocumentScope: " +
-				"they name the keys of a scope that still exist besides a partial run's documents")
+			return n.refuse("DocumentKeys", nil,
+				"requires %s and a %s: they name the keys of a scope that still exist besides a partial run's documents",
+				setting("Tracking.Partial"), setting("DocumentScope"))
 		}
 
 		if slices.Contains(c.DocumentKeys, "") {
-			return errors.New("DocumentKeys holds an empty key")
+			return n.refuse("DocumentKeys", nil, "holds an empty key")
 		}
 
 		// A run finds a scope's pages only in the spaces it publishes to, and
 		// learning which spaces a scope lives in would take a manifest read
 		// of every space.
 		if len(c.Documents) == 0 && !c.namesFiles() {
-			msg := "DocumentKeys with nothing to publish finds no space to look for the scope's pages in: " +
-				"the next run publishing a document of the scope, given its keys, finds those left out"
+			refused := n.refuse("DocumentKeys", nil,
+				"with nothing to publish finds no space to look for the scope's pages in: "+
+					"the next run publishing a document of the scope, given its keys, finds those left out")
 			if !c.CI {
-				return errors.New(msg)
+				return refused
 			}
 
-			logctx.From(ctx).Warn().Msg(msg)
+			logctx.From(ctx).Warn().Msg(refused.Error())
 		}
 	}
 
@@ -306,13 +310,15 @@ func (c Config) checkDocuments(ctx context.Context) error {
 	}
 
 	if c.ParentsFromPath && c.ParentsFromPathRoot == "" && !c.namesFiles() {
-		return errors.New("ParentsFromPath (--parents-from-path) with only Documents needs " +
-			"ParentsFromPathRoot (--parents-from-path-root): there is no --files pattern to take the root from")
+		return n.refuse("ParentsFromPath", nil,
+			"with only %s requires %s: there is no %s pattern to take the root from",
+			setting("Documents"), setting("ParentsFromPathRoot"), setting("Files"))
 	}
 
 	if c.Tracking.Partial && c.DocumentScope == "" && !c.namesFiles() {
-		logctx.From(ctx).Warn().Msg("Tracking.Partial does nothing for Documents without a DocumentScope: " +
-			"they take part in no orphan handling and no renames, partial or not")
+		logctx.From(ctx).Warn().Msgf("%s does nothing for %s without a %s: "+
+			"they take part in no orphan handling and no renames, partial or not",
+			n.name("Tracking.Partial"), n.name("Documents"), n.name("DocumentScope"))
 	}
 
 	return nil
@@ -342,7 +348,14 @@ func buildHierarchy(config Config, run *runInputs) (*page.Hierarchy, error) {
 		}
 	}
 
-	return page.BuildHierarchy(config.ParentsFromPathRoot, config.Files, paths, titles)
+	hierarchy, err := page.BuildHierarchy(config.ParentsFromPathRoot, config.Files, paths, titles)
+	if errors.Is(err, page.ErrRootCoversNoFiles) {
+		return nil, config.names().refuse("ParentsFromPathRoot", nil,
+			"%q covers none of the files: it has to be a directory the %s pattern lies under",
+			config.ParentsFromPathRoot, setting("Files"))
+	}
+
+	return hierarchy, err
 }
 
 // directoryRoots gives each directory the inputs lie in, and every one above
@@ -476,18 +489,16 @@ func (c Config) checkUnscopedOrphans(ctx context.Context, onOrphan report.OnOrph
 		return nil
 	}
 
-	msg := fmt.Sprintf(
-		"--on-orphan %s needs a DocumentScope when no files are published: "+
-			"documents without one take part in no orphan handling",
-		onOrphan,
-	)
+	refused := c.names().refuse("Tracking.OnOrphan", nil,
+		"%s requires a %s when no files are published: documents without one take part in no orphan handling",
+		onOrphan, setting("DocumentScope"))
 	if c.namesFiles() {
-		logctx.From(ctx).Warn().Msg(msg)
+		logctx.From(ctx).Warn().Msg(refused.Error())
 
 		return nil
 	}
 
-	return errors.New(msg)
+	return refused
 }
 
 // documentFiles is where a link from one of the run's documents, or to one,
@@ -575,7 +586,7 @@ func (p *Publisher) PublishDocument(ctx context.Context, doc Document) (*conflue
 		return nil, err
 	}
 
-	if err := p.run.config.Rendering.checkDocumentRoot(doc); err != nil {
+	if err := p.run.config.Rendering.checkDocumentRoot(p.run.config.names(), doc); err != nil {
 		return nil, err
 	}
 

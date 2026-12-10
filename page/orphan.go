@@ -71,7 +71,7 @@ func ResolveScope(ctx context.Context, api *confluence.API, spaceKey, under stri
 	}
 
 	return "", fmt.Errorf(
-		"--orphan-under names %q, which is %w in space %q",
+		"orphan scope %q is %w in space %q",
 		under, ErrScopeNotFound, spaceKey,
 	)
 }

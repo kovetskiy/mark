@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -110,7 +111,7 @@ func TestADocumentOutsideTheStagedRootFails(t *testing.T) {
 
 // TestLinkConfigIsRefusedUpFront covers the link settings Run, NewPublisher
 // and PublishConfig.Validate refuse before anything is published, each as a
-// *LinkConfigError naming the field and its flag.
+// *LinkConfigError, and so a *ConfigError, naming the field.
 func TestLinkConfigIsRefusedUpFront(t *testing.T) {
 	dir := t.TempDir()
 	notADir := writeFile(t, dir, "file.md", "x")
@@ -156,7 +157,9 @@ func TestLinkConfigIsRefusedUpFront(t *testing.T) {
 			require.ErrorAs(t, err, &linkErr)
 			assert.Equal(t, tc.field, linkErr.Field)
 			assert.Equal(t, tc.flag, linkErr.Flag)
-			assert.Contains(t, err.Error(), tc.field+" ("+tc.flag+")")
+			assert.True(t, strings.HasPrefix(err.Error(), tc.field+" "), err.Error())
+			var refused *ConfigError
+			require.ErrorAs(t, err, &refused, "a LinkConfigError is a ConfigError too")
 
 			server, api, _, full := publisherFixture(t, "Body.\n")
 			full.Links = tc.links

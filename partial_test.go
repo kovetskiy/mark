@@ -171,12 +171,10 @@ func TestPartialRunRemovingRefusesAPattern(t *testing.T) {
 
 			err := Run(context.Background(), partial)
 			require.ErrorIs(t, err, ErrPartialPattern, files)
-			for _, name := range []string{
-				"Tracking.OnOrphan", "--on-orphan", "Tracking.Partial", "--partial",
-				"Files", "--files", "Paths", "--files-from",
-			} {
+			for _, name := range []string{"Tracking.OnOrphan", "Tracking.Partial", "Files", "Paths"} {
 				assert.ErrorContains(t, err, name)
 			}
+			assert.NotContains(t, err.Error(), "--")
 		}
 	}
 
@@ -401,7 +399,7 @@ func TestPartialRequiresTrackPages(t *testing.T) {
 
 	err := Run(context.Background(), config)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--partial requires --track-pages")
+	assert.Contains(t, err.Error(), "Tracking.Partial requires Tracking.TrackPages")
 	assert.Zero(t, countPagesTitled(t, server, "Page a"), "refused before publishing")
 }
 
@@ -459,7 +457,7 @@ func TestPathsWithParentsFromPathNeedARoot(t *testing.T) {
 	config.ParentsFromPath = true
 
 	err := Run(context.Background(), config)
-	require.ErrorContains(t, err, "needs --parents-from-path-root")
+	require.ErrorContains(t, err, "ParentsFromPath with only Paths requires ParentsFromPathRoot")
 	assert.Zero(t, countPagesTitled(t, server, "Page a"))
 }
 

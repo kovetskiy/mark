@@ -109,7 +109,7 @@ func TestOnOrphanLeavesASpaceOnlyAHeaderNames(t *testing.T) {
 			for _, orphan := range got.Orphans {
 				assert.Equal(t, report.OnOrphanReport, orphan.Action)
 				assert.Equal(t,
-					`space "ONE" is not the run's space, "TWO"; it is left for a run whose --space is ONE, `+
+					`space "ONE" is not the run's space, "TWO"; it is left for a run whose Page.Space is ONE, `+
 						`or to be removed by hand`, orphan.Reason)
 			}
 		})
@@ -251,7 +251,7 @@ func TestOnOrphanLeavesThePageADocumentLeftInAnotherSpace(t *testing.T) {
 	for _, action := range []report.OnOrphan{report.OnOrphanDelete, report.OnOrphanArchive, report.OnOrphanReport} {
 		t.Run(string(action), func(t *testing.T) {
 			const warning = `space \"ONE\": 1 tracked page(s) were not published by this run and are left alone, ` +
-				`still tracked, for a run whose --space is ONE or to be removed by hand, ` +
+				`still tracked, for a run whose Page.Space is ONE or to be removed by hand, ` +
 				`since space \"ONE\" is not the run's space, \"TWO\": `
 
 			server, api, old, dir, logged, out := movedSpaceFixture(t, action, "TWO", false)
@@ -270,7 +270,7 @@ func TestOnOrphanLeavesThePageADocumentLeftInAnotherSpace(t *testing.T) {
 			assert.Equal(t, old, got.Orphans[0].PageID)
 			assert.Equal(t, report.OnOrphanReport, got.Orphans[0].Action)
 			assert.Equal(t,
-				`space "ONE" is not the run's space, "TWO"; it is left for a run whose --space is ONE, `+
+				`space "ONE" is not the run's space, "TWO"; it is left for a run whose Page.Space is ONE, `+
 					`or to be removed by hand`, got.Orphans[0].Reason)
 
 			server, api, old, dir, logged, _ = movedSpaceFixture(t, action, "TWO", true)

@@ -777,10 +777,9 @@ func TestManifestPageOptionalReachesTheRun(t *testing.T) {
 	_, _, err := runMark(t, "publish", "--compile-only", "--track-pages",
 		"--manifest-page-optional", "--files", "none.md")
 	require.Error(t, err)
-	assert.ErrorContains(t, err,
-		"--manifest-page-optional (Tracking.ManifestPageOptional) requires --manifest-page (Tracking.ManifestPage)")
+	assert.ErrorContains(t, err, "--manifest-page-optional requires --manifest-page")
 
 	t.Setenv("MARK_MANIFEST_PAGE_OPTIONAL", "true")
 	_, _, err = runMark(t, "publish", "--compile-only", "--track-pages", "--files", "none.md")
-	assert.ErrorContains(t, err, "--manifest-page-optional (Tracking.ManifestPageOptional)")
+	assert.ErrorContains(t, err, "--manifest-page-optional requires")
 }

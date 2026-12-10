@@ -300,12 +300,12 @@ var ErrOutsideProject = errors.New("outside the project")
 //
 // Root.CheckReadable is the same check held to the Root's Boundary.
 func CheckReadable(base, reference string) error {
-	return Boundary("").checkReadable(base, reference)
+	return Boundary("").checkReadable(base, reference, "")
 }
 
 // checkReadable is CheckReadable held to b.
-func (b Boundary) checkReadable(base, reference string) error {
-	return b.checkPath(base, fspath.Reference(base, reference), reference)
+func (b Boundary) checkReadable(base, reference, setting string) error {
+	return b.checkPath(base, fspath.Reference(base, reference), reference, setting)
 }
 
 // checkAttachmentPath refuses an attachment that resolves outside b: by
@@ -327,8 +327,8 @@ func (b Boundary) checkReadable(base, reference string) error {
 // repository is as good as a path for reaching outside it -- and since the
 // roots have to be resolved too, or a repository reached through a symlinked
 // path would put every file in it outside itself.
-func (b Boundary) checkAttachmentPath(base, name string) error {
-	return b.checkPath(base, filepath.Join(base, name), name)
+func (b Boundary) checkAttachmentPath(base, name, setting string) error {
+	return b.checkPath(base, filepath.Join(base, name), name, setting)
 }
 
 // checkPath holds a resolved path to b, drawn around a document in base.
@@ -338,7 +338,7 @@ func (b Boundary) checkAttachmentPath(base, name string) error {
 // The default boundary holds under every b, which only narrows it: a
 // document's author chooses what it names, and a root above the working
 // directory must not let it name more.
-func (b Boundary) checkPath(base, resolved, named string) error {
+func (b Boundary) checkPath(base, resolved, named, setting string) error {
 	// Reported as the resolved absolute path: "docs/../../id_rsa" cleans down
 	// to "../id_rsa", which says less about where the file actually is than the
 	// reader needs in order to judge it.
@@ -347,19 +347,19 @@ func (b Boundary) checkPath(base, resolved, named string) error {
 		return nil
 	}
 
-	return b.refuse(base, resolved, named, path)
+	return b.refuse(base, resolved, named, path, setting)
 }
 
 // refuse is checkPath's refusal of named, which resolves to path, in the
 // words of the rule it broke: the default boundary, or b.
-func (b Boundary) refuse(base, resolved, named, path string) error {
+func (b Boundary) refuse(base, resolved, named, path, setting string) error {
 	roots := []string{base}
 	if cwd, err := os.Getwd(); err == nil {
 		roots = append(roots, cwd)
 	}
 
 	if _, ok := within(roots, resolved); !ok || b == "" {
-		return b.outsideDefault(base, named, path)
+		return b.outsideDefault(base, named, path, setting)
 	}
 
 	dir := base
@@ -367,7 +367,7 @@ func (b Boundary) refuse(base, resolved, named, path string) error {
 		dir = string(b)
 	}
 
-	return b.outside(fspath.ResolveAbsolute(dir), named, path)
+	return b.outside(fspath.ResolveAbsolute(dir), named, path, setting)
 }
 
 // dirs are the directories on disk a file a document in base names may be
@@ -572,7 +572,7 @@ func readWithin(dirs []string, path string) ([]byte, error) {
 //
 // Both paths are made absolute: run from the document's own directory, base
 // is ".", which says nothing about where the boundary lies.
-func (b Boundary) outsideDefault(base, named, path string) error {
+func (b Boundary) outsideDefault(base, named, path, setting string) error {
 	if abs, err := filepath.Abs(base); err == nil {
 		base = abs
 	}
@@ -583,7 +583,7 @@ func (b Boundary) outsideDefault(base, named, path string) error {
 
 	where := fmt.Sprintf("both %q and the directory mark is running in", base)
 	if b != "" {
-		where += fmt.Sprintf(", the default boundary, which %s %q narrows and never widens", boundarySetting, string(b))
+		where += fmt.Sprintf(", the default boundary, which %s %q narrows and never widens", settingName(setting), string(b))
 	}
 
 	return fmt.Errorf("%w: %q resolves to %s, which is outside %s; publish from a directory that contains it",
@@ -594,22 +594,30 @@ func (b Boundary) outsideDefault(base, named, path string) error {
 // the document's directory, or the directory b names. The setting is named
 // as a run's caller knows it, since a relative dir such as "." says nothing
 // about which rule refused the file.
-func (b Boundary) outside(dir, named, path string) error {
+func (b Boundary) outside(dir, named, path, setting string) error {
 	var where string
 
 	switch b {
 	case BoundaryDocument:
-		where = fmt.Sprintf("the document's directory %q: %s is %q", dir, boundarySetting, string(b))
+		where = fmt.Sprintf("the document's directory %q: %s is %q", dir, settingName(setting), string(b))
 	default:
-		where = fmt.Sprintf("%q, the directory %s names", dir, boundarySetting)
+		where = fmt.Sprintf("%q, the directory %s names", dir, settingName(setting))
 	}
 
 	return fmt.Errorf("%w: %q resolves to %s, which is outside %s", ErrOutsideProject, named, path, where)
 }
 
-// boundarySetting names the Boundary of a run to the library caller and on
-// the command line.
-const boundarySetting = "Rendering.AttachmentRoot (--attachment-root)"
+// boundarySetting names the Boundary of a run when the Root's caller gives
+// it no name of its own.
+const boundarySetting = "Rendering.AttachmentRoot"
+
+func settingName(setting string) string {
+	if setting == "" {
+		return boundarySetting
+	}
+
+	return setting
+}
 
 // withinDir is within for one directory, dir and path made absolute first, as
 // Within makes them: one resolved while relative keeps the working

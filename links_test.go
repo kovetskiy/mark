@@ -303,7 +303,7 @@ func TestCheckLinksWarnOnlyRequiresCheckLinks(t *testing.T) {
 	})
 
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--check-links")
+	assert.Contains(t, err.Error(), "Links.CheckLinksWarnOnly requires Links.CheckLinks")
 }
 
 // TestCheckLinksWarnOnlyIsAnnotated covers what --check-links-warn-only is for

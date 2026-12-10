@@ -445,3 +445,29 @@ as `File`, and its `Source` as `Source` when that is not `Path`. Under
 `ContinueOnError` the run returns a
 `*mark.FilesFailedError` holding one for each, and `errors.Is` and `errors.As`
 reach each one's cause.
+
+A setting `Run`, `NewPublisher` or `PublishConfig.Validate` refuses is a
+`*mark.ConfigError`, and so is one a document cannot be published with, such
+as `Page.Space` left empty for a document with no `Space` header. Its `Field`
+is the setting, as a path from the `Config` such as `Tracking.ManifestPrefix`;
+`Fields` are the other settings involved; and `Err` is the cause, when there
+is one, so that `errors.Is(err, mark.ErrPartialPattern)` still holds:
+
+```go
+err := mark.Run(ctx, config)
+
+var refused *mark.ConfigError
+if errors.As(err, &refused) {
+    // "Tracking.ManifestPrefix requires Tracking.TrackPages: it names ..."
+    log.Printf("fix %s: %s", refused.Field, err)
+}
+```
+
+Errors, warnings and the report name a setting by its path from the `Config`,
+unless `PublishConfig.SettingName` names it otherwise: the command line names
+its flags there, as in `--manifest-prefix requires --track-pages`.
+
+A refused link setting is a `*mark.LinkConfigError`, which `errors.As` finds
+as either type. A manifest page that is missing, or that another space of the
+run keeps its manifest on, is refused as `Tracking.ManifestPage`, wrapping a
+`*manifest.MissingPageError` or a `*manifest.SharedPageError`.

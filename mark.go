@@ -163,7 +163,15 @@ type PublishConfig struct {
 	// where Run writes its page URLs and, unless ReportConfig.Output is set,
 	// its report. If nil, output is discarded; the CLI sets this to os.Stdout.
 	Output io.Writer
+
+	// SettingName is how errors, warnings and the report name a setting,
+	// given as its path from the Config such as "Tracking.TrackPages". Nil,
+	// or an empty answer, names it by that path.
+	SettingName func(field string) string
 }
+
+// names is c's SettingName as a namer.
+func (c PublishConfig) names() namer { return namer(c.SettingName) }
 
 // ConnectionConfig is where Confluence is and who to be there.
 type ConnectionConfig struct {
@@ -266,10 +274,53 @@ type LinkConfig struct {
 	SourceRootCheckOnly bool
 }
 
+// ConfigError is a setting Run, NewPublisher or Validate refuse before
+// anything is published, or one a document cannot be published with, which
+// fails that document. Ask for it with errors.As; a *LinkConfigError answers
+// to it too. Its message names each setting as PublishConfig.SettingName
+// does, and by its path from the Config without one.
+type ConfigError struct {
+	// Field is the setting refused, as a path from the Config, such as
+	// "Tracking.ManifestPrefix".
+	Field string
+	// Fields are the other settings involved, as paths from the Config, such
+	// as "Tracking.TrackPages" for a setting that requires it.
+	Fields []string
+	// Reason says what is wrong with Field, naming Fields as the message
+	// does, and follows it in the message.
+	Reason string
+	// Err is the cause, when there is one beyond the setting itself, and
+	// follows Reason in the message.
+	Err error
+
+	// name is Field as SettingName names it.
+	name string
+}
+
+func (e *ConfigError) Error() string {
+	name := e.name
+	if name == "" {
+		name = e.Field
+	}
+
+	msg := name
+	if e.Reason != "" {
+		msg += " " + e.Reason
+	}
+	if e.Err != nil {
+		msg += ": " + e.Err.Error()
+	}
+
+	return msg
+}
+
+func (e *ConfigError) Unwrap() error { return e.Err }
+
 // LinkConfigError is a LinkConfig, alone or with the rest of the
 // PublishConfig, that Run and NewPublisher refuse before anything is
 // published, or a document the config cannot resolve links for, which fails
-// that document. Ask for it with errors.As.
+// that document. Ask for it with errors.As, as either a *LinkConfigError or a
+// *ConfigError; its fields are a ConfigError's, and Flag.
 type LinkConfigError struct {
 	// Field is the setting refused, as a path from PublishConfig, such as
 	// "Links.CheckLinksWarnOnly".
@@ -281,32 +332,128 @@ type LinkConfigError struct {
 	Reason string
 	// Err is the cause, when there is one beyond the setting itself.
 	Err error
+	// Fields are the other settings Reason names.
+	Fields []string
+
+	name string
 }
 
-func (e *LinkConfigError) Error() string {
-	return fmt.Sprintf("%s (%s) %s", e.Field, e.Flag, e.Reason)
-}
+func (e *LinkConfigError) Error() string { return e.configError().Error() }
 
 func (e *LinkConfigError) Unwrap() error { return e.Err }
 
-// validate refuses link settings that cannot be acted on, given the checks
-// they parse to.
-func (l LinkConfig) validate(checks page.LinkChecks) error {
-	// Tested on what was parsed rather than on the list, which can hold only
-	// empty values and still check nothing.
-	if l.CheckLinksWarnOnly && !checks.Any() {
-		return &LinkConfigError{
-			Field: "Links.CheckLinksWarnOnly", Flag: "--check-links-warn-only",
-			Reason: "requires Links.CheckLinks (--check-links) to name a kind of link: " +
-				"on its own no links are checked, so the silence means nothing",
+// As lets errors.As find a *LinkConfigError as the *ConfigError it is one
+// kind of, so that a caller asks for refused settings one way.
+func (e *LinkConfigError) As(target any) bool {
+	t, ok := target.(**ConfigError)
+	if ok {
+		*t = e.configError()
+	}
+
+	return ok
+}
+
+func (e *LinkConfigError) configError() *ConfigError {
+	return &ConfigError{Field: e.Field, Fields: e.Fields, Reason: e.Reason, Err: e.Err, name: e.name}
+}
+
+// linkFlags fills LinkConfigError.Flag for callers that read it.
+var linkFlags = map[string]string{
+	"Links.CheckLinks":          "--check-links",
+	"Links.CheckLinksWarnOnly":  "--check-links-warn-only",
+	"Links.StagedRoot":          "--links-staged-root",
+	"Links.SourceRoot":          "--links-source-root",
+	"Links.SourceRootCheckOnly": "--links-source-root-check-only",
+}
+
+// namer names a setting, given as its path from the Config, in an error or a
+// warning: as PublishConfig.SettingName does, or as the path itself.
+type namer func(field string) string
+
+func (n namer) name(field string) string {
+	if n != nil {
+		if name := n(field); name != "" {
+			return name
 		}
 	}
 
+	return field
+}
+
+// setting is an argument to refuse that is a setting, by its path from the
+// Config: refuse names it through the namer and lists it in Fields.
+type setting string
+
+// refuse is the ConfigError refusing field, its Reason format filled in from
+// args, with each setting among them named by n.
+func (n namer) refuse(field string, err error, format string, args ...any) *ConfigError {
+	var fields []string
+	named := make([]any, len(args))
+	for i, arg := range args {
+		named[i] = arg
+		if s, ok := arg.(setting); ok {
+			named[i] = n.name(string(s))
+			if !slices.Contains(fields, string(s)) {
+				fields = append(fields, string(s))
+			}
+		}
+	}
+
+	return &ConfigError{
+		Field: field, Fields: fields, Reason: fmt.Sprintf(format, named...), Err: err, name: n.name(field),
+	}
+}
+
+// refuseLink is refuse for a link setting.
+func (n namer) refuseLink(field string, err error, format string, args ...any) *LinkConfigError {
+	e := n.refuse(field, err, format, args...)
+
+	return &LinkConfigError{
+		Field: e.Field, Flag: linkFlags[e.Field], Reason: e.Reason, Err: e.Err, Fields: e.Fields, name: e.name,
+	}
+}
+
+// manifestSetting is err refused as Tracking.ManifestPage when the manifest
+// page cannot keep the run's manifest, so that the page is named as the
+// caller names its settings.
+func (n namer) manifestSetting(err error) error {
+	var (
+		refused *ConfigError
+		missing *manifest.MissingPageError
+		shared  *manifest.SharedPageError
+	)
+	switch {
+	case errors.As(err, &refused):
+		return err
+	case errors.As(err, &shared):
+		return n.refuse("Tracking.ManifestPage", err,
+			"cannot keep the manifests of two spaces, which would overwrite each other's: "+
+				"name it by title so each space finds a page of its own, "+
+				"or publish each space in a run of its own with its own %s",
+			setting("Tracking.ManifestPrefix"))
+	case errors.As(err, &missing):
+		return n.refuse("Tracking.ManifestPage", err, "is not usable")
+	}
+
+	return err
+}
+
+// validate refuses link settings that cannot be acted on, given the checks
+// they parse to.
+func (l LinkConfig) validate(n namer, checks page.LinkChecks) error {
+	// Tested on what was parsed rather than on the list, which can hold only
+	// empty values and still check nothing.
+	if l.CheckLinksWarnOnly && !checks.Any() {
+		return n.refuseLink("Links.CheckLinksWarnOnly", nil,
+			"requires %s to name a kind of link: on its own no links are checked, so the silence means nothing",
+			setting("Links.CheckLinks"))
+	}
+
 	roots := []struct {
-		field, flag, value string
+		field, value string
 	}{
-		{"Links.StagedRoot", "--links-staged-root", l.StagedRoot},
-		{"Links.SourceRoot", "--links-source-root", l.SourceRoot},
+		{"Links.StagedRoot", l.StagedRoot},
+		{"Links.SourceRoot", l.SourceRoot},
 	}
 
 	if (l.StagedRoot == "") != (l.SourceRoot == "") {
@@ -315,20 +462,16 @@ func (l LinkConfig) validate(checks page.LinkChecks) error {
 			set, unset = unset, set
 		}
 
-		return &LinkConfigError{
-			Field: set.field, Flag: set.flag,
-			Reason: fmt.Sprintf("requires %s (%s): one says where documents are read, "+
+		return n.refuseLink(set.field, nil,
+			"requires %s: one says where documents are read, "+
 				"the other where their links were written, and neither means anything alone",
-				unset.field, unset.flag),
-		}
+			setting(unset.field))
 	}
 
 	if l.SourceRootCheckOnly && l.SourceRoot == "" {
-		return &LinkConfigError{
-			Field: "Links.SourceRootCheckOnly", Flag: "--links-source-root-check-only",
-			Reason: "requires Links.SourceRoot (--links-source-root): " +
-				"it says how the source tree is used, and without one there is none",
-		}
+		return n.refuseLink("Links.SourceRootCheckOnly", nil,
+			"requires %s: it says how the source tree is used, and without one there is none",
+			setting("Links.SourceRoot"))
 	}
 
 	for _, root := range roots {
@@ -338,17 +481,11 @@ func (l LinkConfig) validate(checks page.LinkChecks) error {
 
 		info, err := os.Stat(root.value)
 		if err != nil {
-			return &LinkConfigError{
-				Field: root.field, Flag: root.flag,
-				Reason: fmt.Sprintf("names no usable directory: %v", err), Err: err,
-			}
+			return n.refuseLink(root.field, err, "names no usable directory")
 		}
 
 		if !info.IsDir() {
-			return &LinkConfigError{
-				Field: root.field, Flag: root.flag,
-				Reason: fmt.Sprintf("names %s, which is not a directory", root.value),
-			}
+			return n.refuseLink(root.field, nil, "names %s, which is not a directory", root.value)
 		}
 	}
 
@@ -359,17 +496,15 @@ func (l LinkConfig) validate(checks page.LinkChecks) error {
 // "" when no roots are set, and refuses a document outside StagedRoot.
 // Resolved against its own directory alone, its links would be answered by
 // the staging copy, which is what setting the roots is meant to stop.
-func (l LinkConfig) checkStaged(file string) (string, error) {
+func (l LinkConfig) checkStaged(n namer, file string) (string, error) {
 	if l.StagedRoot == "" {
 		return "", nil
 	}
 
 	dir, ok := l.sourceDir(filepath.Dir(file))
 	if !ok {
-		return "", &LinkConfigError{
-			Field: "Links.StagedRoot", Flag: "--links-staged-root",
-			Reason: fmt.Sprintf("does not contain %s, so there is no telling where its links were written", file),
-		}
+		return "", n.refuseLink("Links.StagedRoot", nil,
+			"does not contain %s, so there is no telling where its links were written", file)
 	}
 
 	return dir, nil
@@ -618,30 +753,31 @@ func (r *resources) close() {
 // prepare checks the settings that decide how a document is rendered and what
 // is done about its links, for Run and NewPublisher alike.
 func (c PublishConfig) prepare() (page.LinkChecks, error) {
-	if err := c.Rendering.validate(); err != nil {
+	n := c.names()
+
+	if err := c.Rendering.validate(n); err != nil {
 		return page.LinkChecks{}, err
 	}
 
 	// Every other mode writes to Confluence, or reads it to say what it would
 	// write.
 	if c.Mode.Offline && !c.Mode.CompileOnly {
-		return page.LinkChecks{}, errors.New("Mode.Offline requires Mode.CompileOnly: only a compile can run without Confluence")
+		return page.LinkChecks{}, n.refuse("Mode.Offline", nil,
+			"requires %s: only a compile can run without Confluence", setting("Mode.CompileOnly"))
 	}
 
 	// A page with no Content-Appearance of its own takes this one, and one
 	// that does not parse would fail every such page in turn.
 	if _, err := metadata.ParseContentAppearance(string(c.Page.ContentAppearance)); err != nil {
-		return page.LinkChecks{}, fmt.Errorf("invalid ContentAppearance: %w", err)
+		return page.LinkChecks{}, n.refuse("Page.ContentAppearance", err, "is not usable")
 	}
 
 	checks, err := page.ParseLinkChecks(c.Links.CheckLinks)
 	if err != nil {
-		return page.LinkChecks{}, &LinkConfigError{
-			Field: "Links.CheckLinks", Flag: "--check-links", Reason: "is not usable: " + err.Error(), Err: err,
-		}
+		return page.LinkChecks{}, n.refuseLink("Links.CheckLinks", err, "is not usable")
 	}
 
-	if err := c.Links.validate(checks); err != nil {
+	if err := c.Links.validate(n, checks); err != nil {
 		return page.LinkChecks{}, err
 	}
 
@@ -652,23 +788,20 @@ func (c PublishConfig) prepare() (page.LinkChecks, error) {
 // NewPublisher do before anything else, without a connection or any
 // documents. It does look on disk for Links.StagedRoot, Links.SourceRoot and
 // a directory Rendering.AttachmentRoot names, so call it once they exist. A
-// link setting it refuses is a *LinkConfigError. Run checks the settings
-// about the run as a whole as well, which this does not.
+// setting it refuses is a *ConfigError, and a link setting a
+// *LinkConfigError as well. Run checks the settings about the run as a whole
+// as well, which this does not.
 func (c PublishConfig) Validate() error {
 	_, err := c.prepare()
 
 	return err
 }
 
-// attachmentRootSetting names RenderingConfig.AttachmentRoot to the library
-// caller and on the command line, as the attachment package does.
-const attachmentRootSetting = "Rendering.AttachmentRoot (--attachment-root)"
-
 // warnAttachmentRoot says when AttachmentRoot is the keyword "document"
 // and a directory of that name is in the working directory, where a relative
 // path root is looked for: the keyword holds each document to its own
 // directory, which is not what someone naming that directory meant.
-func (r RenderingConfig) warnAttachmentRoot(ctx context.Context) {
+func (r RenderingConfig) warnAttachmentRoot(ctx context.Context, n namer) {
 	if r.AttachmentRoot != attachment.BoundaryDocument {
 		return
 	}
@@ -680,17 +813,17 @@ func (r RenderingConfig) warnAttachmentRoot(ctx context.Context) {
 
 	logctx.From(ctx).Warn().Msgf(
 		"%s %q holds each document to its own directory, not to the directory %q here; name that directory %q",
-		attachmentRootSetting, string(attachment.BoundaryDocument), string(attachment.BoundaryDocument),
+		n.name("Rendering.AttachmentRoot"), string(attachment.BoundaryDocument), string(attachment.BoundaryDocument),
 		"."+string(filepath.Separator)+string(attachment.BoundaryDocument),
 	)
 }
 
 // validate refuses rendering settings the renderers cannot act on.
-func (r RenderingConfig) validate() error {
+func (r RenderingConfig) validate(n namer) error {
 	// Checked whether or not mermaid is enabled: the engine is made for every
 	// run, and refuses a name it does not know.
 	if err := mermaid.CheckEngine(r.MermaidEngine); err != nil {
-		return err
+		return n.refuse("Rendering.MermaidEngine", err, "is not usable")
 	}
 
 	// Checked here as well as by the renderers, so that a value they do not
@@ -701,38 +834,35 @@ func (r RenderingConfig) validate() error {
 		field string
 		value imageformat.Format
 	}{
-		{"MermaidOutput", r.MermaidOutput},
-		{"D2Output", r.D2Output},
-		{"MathOutput", r.MathOutput},
+		{"Rendering.MermaidOutput", r.MermaidOutput},
+		{"Rendering.D2Output", r.D2Output},
+		{"Rendering.MathOutput", r.MathOutput},
 	} {
 		if output.value != "" && !output.value.Valid() {
-			return fmt.Errorf(
-				"invalid %s %q: expected \"png\", \"svg\", or \"\" for the default",
-				output.field, output.value,
-			)
+			return n.refuse(output.field, nil,
+				"is %q: expected \"png\", \"svg\", or \"\" for the default", output.value)
 		}
 	}
 
 	if err := d2.ValidateLayout(r.D2Layout); err != nil {
-		return fmt.Errorf("invalid D2Layout: %w", err)
+		return n.refuse("Rendering.D2Layout", err, "is not usable")
 	}
 
 	if err := r.AttachmentRoot.Validate(); err != nil {
-		return fmt.Errorf("invalid %s: %w", attachmentRootSetting, err)
+		return n.refuse("Rendering.AttachmentRoot", err, "is not usable")
 	}
 
 	if r.MermaidBundle && r.MermaidOutput != imageformat.SVG {
-		return errors.New(
-			"MermaidBundle needs MermaidOutput \"svg\": " +
-				"there is nowhere in a PNG to keep the diagram's source",
-		)
+		return n.refuse("Rendering.MermaidBundle", nil,
+			"requires %s \"svg\": there is nowhere in a PNG to keep the diagram's source",
+			setting("Rendering.MermaidOutput"))
 	}
 
 	// A name that switches nothing on is a feature the caller asked for and
 	// would not get, and the command line refuses the same lists. Ahead of the
 	// scales, which are checked by what the list switches on.
 	if err := rendercheck.Features(r.Features, markdown.KnownFeatures()); err != nil {
-		return fmt.Errorf("invalid Features: %w", err)
+		return n.refuse("Rendering.Features", err, "is not usable")
 	}
 
 	// Zero is each renderer's default scale, so a Config that never set the
@@ -744,15 +874,14 @@ func (r RenderingConfig) validate() error {
 		feature, field string
 		value          float64
 	}{
-		{"mermaid", "MermaidScale", r.MermaidScale},
-		{"d2", "D2Scale", r.D2Scale},
-		{"math", "MathScale", r.MathScale},
+		{"mermaid", "Rendering.MermaidScale", r.MermaidScale},
+		{"d2", "Rendering.D2Scale", r.D2Scale},
+		{"math", "Rendering.MathScale", r.MathScale},
 	} {
 		if r.enabled(scale.feature) && !rendercheck.IsScaleOrDefault(scale.value) {
-			return fmt.Errorf(
-				"invalid %s %v: expected a finite number greater than 0, or 0 for the default, with the %s feature enabled",
-				scale.field, scale.value, scale.feature,
-			)
+			return n.refuse(scale.field, nil,
+				"is %v: expected a finite number greater than 0, or 0 for the default, with the %s feature enabled",
+				scale.value, scale.feature)
 		}
 	}
 
@@ -761,17 +890,13 @@ func (r RenderingConfig) validate() error {
 	// after its page is created. Read as the Image-Align header is, where
 	// nothing but space is no alignment.
 	if align, ok := rendercheck.ImageAlign(r.ImageAlign); !ok && align != "" {
-		return fmt.Errorf(
-			"invalid ImageAlign %q: expected \"left\", \"center\", \"right\", or \"\" for none",
-			r.ImageAlign,
-		)
+		return n.refuse("Rendering.ImageAlign", nil,
+			"is %q: expected \"left\", \"center\", \"right\", or \"\" for none", r.ImageAlign)
 	}
 
 	if !rendercheck.IsImageMaxWidth(r.ImageMaxWidth) {
-		return fmt.Errorf(
-			"invalid ImageMaxWidth %d: expected a width in pixels, or 0 for no limit",
-			r.ImageMaxWidth,
-		)
+		return n.refuse("Rendering.ImageMaxWidth", nil,
+			"is %d: expected a width in pixels, or 0 for no limit", r.ImageMaxWidth)
 	}
 
 	return nil
@@ -856,6 +981,7 @@ func runFiles(glob string, paths []string) ([]string, error) {
 func Run(ctx context.Context, config Config) (err error) {
 	// err is named so the deferred report write below can see, and replace,
 	// what the run is returning.
+	defer func() { err = config.names().manifestSetting(err) }()
 	// Settings are checked before anything else happens. A value that cannot be
 	// acted on should be said so plainly, not after a glob has been resolved
 	// and a connection opened -- and least of all part way through publishing.
@@ -871,85 +997,89 @@ func Run(ctx context.Context, config Config) (err error) {
 	if err != nil {
 		return err
 	}
+	n := config.names()
 
 	// The rest is about the run as a whole -- the report written at the end of
 	// it and the manifest kept across runs -- so a Publisher, which has
 	// neither, does not ask.
 	outputFormat, err := report.ParseFormat(string(config.Report.OutputFormat))
 	if err != nil {
-		return err
+		return n.refuse("Report.OutputFormat", err, "is not usable")
 	}
 
 	onOrphan, err := report.ParseOnOrphan(string(config.Tracking.OnOrphan))
 	if err != nil {
-		return err
+		return n.refuse("Tracking.OnOrphan", err, "is not usable")
 	}
 
 	// A value no run could use is reported before what else it needs, as
-	// OnOrphan is: adding --track-pages would only lead to this error next.
+	// OnOrphan is: adding TrackPages would only lead to this error next.
 	manifestPrefix, err := manifest.NormalizePropertyKeyPrefix(config.Tracking.ManifestPrefix)
 	if err != nil {
-		return fmt.Errorf("invalid Tracking.ManifestPrefix (--manifest-prefix): %w", err)
+		return n.refuse("Tracking.ManifestPrefix", err, "is not usable")
 	}
 
 	// Removing a page needs to know mark put it there, and only the manifest
 	// knows that. Without it the flag could only guess from titles, which is
 	// not a guess worth making about deletion.
 	if onOrphan != report.OnOrphanReport && !config.Tracking.TrackPages {
-		return fmt.Errorf(
-			"--on-orphan %s requires --track-pages: "+
-				"only the page manifest knows which pages mark published",
-			onOrphan,
-		)
+		return n.refuse("Tracking.OnOrphan", nil,
+			"%s requires %s: only the page manifest knows which pages mark published",
+			onOrphan, setting("Tracking.TrackPages"))
 	}
 
 	if config.ParentsFromPath && config.ParentsFromPathRoot == "" &&
 		config.Files == "" && len(config.Paths) > 0 {
-		return errors.New("--parents-from-path with only a list of paths needs --parents-from-path-root: " +
-			"there is no --files pattern to take the root from")
+		return n.refuse("ParentsFromPath", nil,
+			"with only %s requires %s: there is no %s pattern to take the root from",
+			setting("Paths"), setting("ParentsFromPathRoot"), setting("Files"))
 	}
 
 	if config.Tracking.Partial && !config.Tracking.TrackPages {
-		return errors.New("--partial requires --track-pages: " +
-			"it is about the page manifest, which only --track-pages keeps")
+		return n.refuse("Tracking.Partial", nil,
+			"requires %s: it is about the page manifest, which only %[1]s keeps",
+			setting("Tracking.TrackPages"))
 	}
 
 	if config.Tracking.Partial && onOrphan != report.OnOrphanReport && globpattern.HasMeta(filepath.ToSlash(config.Files)) {
-		return fmt.Errorf(
-			"Tracking.OnOrphan (--on-orphan) %s with Tracking.Partial (--partial) and Files (--files) %q: %w; "+
-				"name the files in Paths (--files-from), or give Files as one file",
-			onOrphan, config.Files, ErrPartialPattern,
-		)
+		return n.refuse("Tracking.OnOrphan", ErrPartialPattern,
+			"%s with %s and the %s pattern %q needs the files named in %s, or %[3]s as one file",
+			onOrphan, setting("Tracking.Partial"), setting("Files"), config.Files, setting("Paths"))
 	}
 
 	if similarity := config.Tracking.RenameSimilarity; similarity != 0 {
 		if !(similarity > 0 && similarity <= 1) {
-			return fmt.Errorf("Tracking.RenameSimilarity %v is not a similarity: it is from 0 to 1, 0 for none", similarity)
+			return n.refuse("Tracking.RenameSimilarity", nil,
+				"%v is not a similarity: it is from 0 to 1, 0 for none", similarity)
 		}
 		if !config.Tracking.TrackPages {
-			return errors.New("Tracking.RenameSimilarity requires Tracking.TrackPages: " +
-				"a rename is followed from the key the page manifest recorded")
+			return n.refuse("Tracking.RenameSimilarity", nil,
+				"requires %s: a rename is followed from the key the page manifest recorded",
+				setting("Tracking.TrackPages"))
 		}
 	}
 
 	if config.Tracking.NoOverwrite && !config.Tracking.TrackPages {
-		return fmt.Errorf("--no-overwrite requires --track-pages: " +
-			"the version mark last published is remembered in the page manifest")
+		return n.refuse("Tracking.NoOverwrite", nil,
+			"requires %s: the version mark last published is remembered in the page manifest",
+			setting("Tracking.TrackPages"))
 	}
 
 	if config.Tracking.ManifestPageOptional && strings.TrimSpace(config.Tracking.ManifestPage) == "" {
-		return fmt.Errorf("--manifest-page-optional (Tracking.ManifestPageOptional) requires " +
-			"--manifest-page (Tracking.ManifestPage): it says what to do when that page is missing")
+		return n.refuse("Tracking.ManifestPageOptional", nil,
+			"requires %s: it says what to do when that page is missing", setting("Tracking.ManifestPage"))
 	}
 
 	if config.Tracking.ManifestPage != "" && !config.Tracking.TrackPages {
-		return fmt.Errorf("--manifest-page requires --track-pages: " +
-			"it says where the page manifest is kept, and nothing else keeps one")
+		return n.refuse("Tracking.ManifestPage", nil,
+			"requires %s: it says where the page manifest is kept, and nothing else keeps one",
+			setting("Tracking.TrackPages"))
 	}
 
 	if manifestPrefix != manifest.PropertyKeyPrefix && !config.Tracking.TrackPages {
-		return fmt.Errorf("--manifest-prefix requires --track-pages: " +
-			"it names the page manifest's properties, and nothing else keeps one")
+		return n.refuse("Tracking.ManifestPrefix", nil,
+			"requires %s: it names the page manifest's properties, and nothing else keeps one",
+			setting("Tracking.TrackPages"))
 	}
 
 	if err := config.checkDocuments(ctx); err != nil {
@@ -999,7 +1129,7 @@ func Run(ctx context.Context, config Config) (err error) {
 	// A document the staged root does not contain is refused before any is
 	// published, rather than part way through the run.
 	for _, in := range inputs {
-		if _, err := config.Links.checkStaged(in.file); err != nil {
+		if _, err := config.Links.checkStaged(n, in.file); err != nil {
 			return err
 		}
 	}
@@ -1008,20 +1138,27 @@ func Run(ctx context.Context, config Config) (err error) {
 	// the last would be left on it.
 	if config.Page.PageID != "" && len(inputs) > 1 {
 		if len(documents) > 0 {
-			return fmt.Errorf(
-				"--url names one page, but the run has %d documents: give it the one document to publish there",
-				len(inputs),
-			)
+			return n.refuse("Page.PageID", nil,
+				"names one page, but the run has %d documents: give it the one document to publish there",
+				len(inputs))
 		}
 
 		named := files
 		if len(named) > 3 {
 			named = append(slices.Clone(named[:3]), "...")
 		}
-		return fmt.Errorf(
-			"--url names one page, but --files matched %d files (%s): name the one file to publish there",
-			len(files), strings.Join(named, ", "),
-		)
+		var from []any
+		if config.Files != "" {
+			from = append(from, setting("Files"))
+		}
+		if len(config.Paths) > 0 {
+			from = append(from, setting("Paths"))
+		}
+		which := strings.TrimSuffix(strings.Repeat("%s and ", len(from)), " and ")
+
+		return n.refuse("Page.PageID", nil,
+			"names one page, but "+which+" matched %d files (%s): name the one file to publish there",
+			append(from, len(files), strings.Join(named, ", "))...)
 	}
 
 	publisher, err := newPublisher(ctx, api, config.PublishConfig, checks)
@@ -1104,9 +1241,10 @@ func Run(ctx context.Context, config Config) (err error) {
 			// The mapping is keyed on a source path within a space, and neither
 			// is known when publishing straight to a page id. Better said once
 			// than discovered later as a manifest with holes in it.
-			logctx.From(ctx).Warn().Msg(
-				"--track-pages has no effect together with a page id: " +
+			logctx.From(ctx).Warn().Msgf(
+				"%s has no effect together with a page id: "+
 					"the mapping is per space and per file, and neither applies here",
+				n.name("Tracking.TrackPages"),
 			)
 			tracker = nil
 		}
@@ -1238,8 +1376,8 @@ func Run(ctx context.Context, config Config) (err error) {
 	if hierarchy != nil {
 		for _, file := range hierarchy.Outside() {
 			pub.warningsFor(file).Add(report.WarningPlacement,
-				"it is outside --parents-from-path-root %q, so its path says nothing about its parents",
-				hierarchy.Root())
+				"it is outside %s %q, so its path says nothing about its parents",
+				n.name("ParentsFromPathRoot"), hierarchy.Root())
 		}
 	}
 	pub.results = results
@@ -1271,6 +1409,7 @@ func Run(ctx context.Context, config Config) (err error) {
 	// with, or nil when it goes on to the next file.
 	// Both passes share pub's warnings, so its failedPage serves either.
 	fail := func(file string, err error) error {
+		err = config.names().manifestSetting(err)
 		results.AddPage(pub.failedPage(file, err))
 
 		fileErr := &FileError{
@@ -1643,7 +1782,7 @@ func newPublisher(
 ) (*Publisher, error) {
 	// Here rather than in prepare, which Validate shares, so that a run says
 	// it once.
-	config.Rendering.warnAttachmentRoot(ctx)
+	config.Rendering.warnAttachmentRoot(ctx, config.names())
 
 	res, err := newResources(ctx, config.Rendering.MermaidEngine)
 	if err != nil {
@@ -1691,7 +1830,7 @@ func (p *Publisher) publish(ctx context.Context, in input) (*confluence.PageInfo
 		// A run publishes each file once, so only a Publisher, which may be
 		// handed the file again or another of its title, gives the claim up.
 		p.run.releaseClaim()
-		return target, err
+		return target, p.run.config.names().manifestSetting(err)
 	}
 
 	missing, err := p.run.checker.MissingPages(ctx, p.run.api)
@@ -2117,10 +2256,8 @@ func (r *publishRun) processFile(ctx context.Context, in input) (*confluence.Pag
 	file := in.file
 
 	if r.pageFile != "" && r.pageFile != absPath(file) {
-		return nil, nil, fmt.Errorf(
-			"Page.PageID names one page, which %s publishes to: refusing to publish %s over it",
-			r.pageFile, file,
-		)
+		return nil, nil, r.config.names().refuse("Page.PageID", nil,
+			"names one page, which %s publishes to: refusing to publish %s over it", r.pageFile, file)
 	}
 
 	r.users.ctx = ctx
@@ -2394,7 +2531,8 @@ func (r *publishRun) readDocument(ctx context.Context, in input) (*document, err
 
 	// Every file the document names is read through its root, so the root
 	// carries the boundary they are held to.
-	in.root = in.root.WithBoundary(r.config.Rendering.AttachmentRoot)
+	in.root = in.root.WithBoundary(r.config.Rendering.AttachmentRoot).
+		WithBoundaryName(r.config.names().name("Rendering.AttachmentRoot"))
 
 	source, markdown, lineOf, err := in.read()
 	if err != nil {
@@ -2543,12 +2681,14 @@ func (r *publishRun) leaveUnsynchronized(ctx context.Context, doc *document) (bo
 // validate refuses a document that names no page to publish to.
 func (r *publishRun) validate(doc *document) error {
 	meta := doc.meta
+	n := r.config.names()
 
+	// A document's own fault, not a setting's, so not a ConfigError.
 	if r.config.Page.PageID == "" && meta == nil {
 		return fmt.Errorf(
-			"specified file doesn't contain metadata and URL is not specified " +
-				"via command line or names no page: neither a pageId parameter nor a " +
-				"/spaces/KEY/pages/ID path",
+			"the document has no headers to say which page it publishes to, and %s names none "+
+				"(a page id, or a URL with a pageId parameter or a /spaces/KEY/pages/ID path)",
+			n.name("Page.PageID"),
 		)
 	}
 
@@ -2557,15 +2697,16 @@ func (r *publishRun) validate(doc *document) error {
 	}
 
 	if meta.Space == "" {
-		return fmt.Errorf(
-			"space is not set ('Space' header is not set and '--space' option is not set)",
-		)
+		return n.refuse("Page.Space", nil, "is not set, and the document has no Space header")
 	}
 	if meta.Title == "" {
-		return fmt.Errorf(
-			"page title is not set: use the 'Title' header, " +
-				"or the --title-from-h1 / --title-from-filename flags",
-		)
+		if r.config.Page.TitleFromH1 {
+			return fmt.Errorf("page title is not set: the document has no Title header, and no H1 for %s to take",
+				n.name("Page.TitleFromH1"))
+		}
+
+		return fmt.Errorf("page title is not set: the document has no Title header, and neither %s nor %s is set",
+			n.name("Page.TitleFromH1"), n.name("Page.TitleFromFilename"))
 	}
 
 	return checkTitleLengths(meta, r.config.Page.FolderTitleAppendGeneratedHash)
@@ -2577,7 +2718,7 @@ func (r *publishRun) validate(doc *document) error {
 func (r *publishRun) linkResolver(doc *document) (*page.LinkResolver, error) {
 	config, file := r.config, doc.file
 
-	sourceDir, err := config.Links.checkStaged(file)
+	sourceDir, err := config.Links.checkStaged(config.names(), file)
 	if err != nil {
 		return nil, err
 	}

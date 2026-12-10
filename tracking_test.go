@@ -842,7 +842,7 @@ func TestManifestPageByIDAcrossTwoSpaces(t *testing.T) {
 		},
 	})
 	require.Error(t, err, "a run spanning two spaces on one manifest page fails")
-	assert.Contains(t, err.Error(), "--manifest-page")
+	assert.Contains(t, err.Error(), "manifest page")
 	assert.Contains(t, err.Error(), `"OPS"`)
 
 	api := confluence.NewAPI(server.URL, confluence.Options{Username: "user", Password: "token"})
@@ -877,7 +877,7 @@ func TestManifestPageRequiresTrackPages(t *testing.T) {
 		},
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--manifest-page requires --track-pages")
+	assert.Contains(t, err.Error(), "Tracking.ManifestPage requires Tracking.TrackPages")
 }
 
 // TestManifestPrefixRequiresTrackPages: the flag names the manifest's
@@ -911,7 +911,7 @@ func TestManifestPrefixRequiresTrackPages(t *testing.T) {
 	config.Tracking.ManifestPrefix = "team.docs"
 	err := Run(context.Background(), config)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "--manifest-prefix requires --track-pages")
+	assert.Contains(t, err.Error(), "Tracking.ManifestPrefix requires Tracking.TrackPages")
 
 	config.Tracking.ManifestPrefix = " mark.manifest "
 	require.NoError(t, Run(context.Background(), config), "blanks around the default are read as the Store reads them")
@@ -935,7 +935,7 @@ func TestManifestPrefixInvalidStopsTheRunFirst(t *testing.T) {
 
 			err := Run(context.Background(), config)
 			require.Error(t, err)
-			assert.ErrorContains(t, err, "Tracking.ManifestPrefix (--manifest-prefix)")
+			assert.ErrorContains(t, err, "Tracking.ManifestPrefix is not usable")
 			assert.EqualError(t, errors.Unwrap(err), manifest.ValidatePropertyKeyPrefix("not a key").Error())
 			assert.Empty(t, server.Requests(), "nothing is asked of Confluence")
 		})
