@@ -64,20 +64,34 @@ func TestBrowserMissingIsTheEngine(t *testing.T) {
 }
 
 // TestFailedFetchIsRefused: with remote bundling on, an image the server
-// will not give is refused, as an image the browser cannot load is for
-// mermaid.
+// will not give, that is not an image, or that is larger than a diagram may
+// carry is refused, as an image the browser cannot load is for mermaid.
 func TestFailedFetchIsRefused(t *testing.T) {
-	server := httptest.NewServer(http.NotFoundHandler())
+	// A GIF header claiming 65535x65535 pixels, past maxRemoteImageSide.
+	huge := []byte("GIF89a\xff\xff\xff\xff\x00\x00\x00")
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/text.png":
+			_, _ = w.Write([]byte("plain text, not a picture"))
+		case "/huge.gif":
+			_, _ = w.Write(huge)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	t.Cleanup(server.Close)
 
-	source := []byte("a: {shape: image; icon: " + server.URL + "/missing.png}\n")
+	for _, path := range []string{"/missing.png", "/text.png", "/huge.gif"} {
+		source := []byte("a: {shape: image; icon: " + server.URL + path + "}\n")
 
-	for _, options := range []Options{
-		{Output: imageformat.SVG, Scale: 1, BundleRemote: true},
-		{Browser: browser, Scale: 1, BundleRemote: true},
-	} {
-		_, err := Render(context.Background(), "remote", source, options)
-		diagramtest.RequireKind(t, err, diagram.D2, "remote", diagram.KindRefused)
+		for _, options := range []Options{
+			{Output: imageformat.SVG, Scale: 1, BundleRemote: true},
+			{Browser: browser, Scale: 1, BundleRemote: true},
+		} {
+			_, err := Render(context.Background(), path, source, options)
+			diagramtest.RequireKind(t, err, diagram.D2, path, diagram.KindRefused)
+		}
 	}
 }
 
