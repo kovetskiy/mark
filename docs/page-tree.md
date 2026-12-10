@@ -409,7 +409,8 @@ fails the run.
 whose manifest page is missing from an empty mapping instead, and creates the
 page when the mapping is saved at the end of the run, unless the run published
 a page of that title itself. It is created at the top level of the space, with
-a short paragraph saying what it holds, and the log says so:
+a short paragraph saying what it holds, and the log says so. A run that
+recorded nothing, such as one stopped by its first document, creates no page:
 
 ```bash
 mark publish --track-pages --manifest-page "Team Handbook" --manifest-page-create --files "docs/**/*.md"
@@ -432,7 +433,8 @@ mapping, as the real run would, so the space is not listed under `untracked`.
 The page is created by its title, so `--manifest-page` must be a title: a
 value of digits alone is read as a page id first, and is refused, since a new
 page cannot be given an id. `--manifest-page-create` and
-`--manifest-page-optional` cannot be combined.
+`--manifest-page-optional` cannot be combined; one given on the command line
+sets aside the other from the environment or the configuration file.
 
 ### Two projects in one space
 

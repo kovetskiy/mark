@@ -774,6 +774,14 @@ func titleFrom(command *cli.Command) (h1, filename bool) {
 	return slices.Contains(from, "title-from-h1"), slices.Contains(from, "title-from-filename")
 }
 
+// missingManifestPage is whether a missing manifest page is done without and
+// whether it is created. One given on the command line sets aside the other
+// from the environment or the configuration file.
+func missingManifestPage(command *cli.Command) (optional, create bool) {
+	from := commandLineFirst(command, []string{"manifest-page-optional", "manifest-page-create"}, command.Bool)
+	return slices.Contains(from, "manifest-page-optional"), slices.Contains(from, "manifest-page-create")
+}
+
 // checkPublishFlags validates combinations and values of the publish flags.
 func checkPublishFlags(context context.Context, command *cli.Command) (context.Context, error) {
 	if h1, filename := titleFrom(command); h1 && filename {

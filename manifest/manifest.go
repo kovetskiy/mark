@@ -404,7 +404,7 @@ type spaceState struct {
 	contentID string
 
 	// untracked marks a space whose manifest page was missing when it was
-	// loaded, under SetManifestPageOptional. It starts from an empty manifest,
+	// loaded, under MissingPageUntracked. It starts from an empty manifest,
 	// which is what it has: no manifest exists where it was asked to be kept.
 	untracked bool
 	// createAtSave marks a space whose manifest page was missing when it was
@@ -473,6 +473,19 @@ type spaceState struct {
 	// again with another fingerprint, so what it names is checked against the
 	// entry; every path whose entry has the fingerprint is in it.
 	byHash map[string]map[string]bool
+}
+
+// dirty reports whether Save has anything of the space to write.
+func (state *spaceState) dirty() bool {
+	if state.foldersDirty || state.parentsDirty {
+		return true
+	}
+	for i := range state.shards {
+		if state.shards[i].dirty {
+			return true
+		}
+	}
+	return false
 }
 
 // shard is one property's worth of the mapping.
@@ -1134,6 +1147,11 @@ func (s *Store) attachLatePage(ctx context.Context, spaceKey string, state *spac
 	created := false
 	var missing *MissingPageError
 	if state.createAtSave && errors.As(err, &missing) {
+		// A run that recorded nothing, such as one stopped by its first
+		// document, has no mapping to keep, so no page is made for one.
+		if !state.dirty() {
+			return false, nil
+		}
 		contentID, backend, created, err = s.createManifestPage(ctx, spaceKey)
 	}
 	if errors.As(err, &missing) {

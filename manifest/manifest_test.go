@@ -1216,6 +1216,86 @@ func TestManifestPageCreateRefusedTitle(t *testing.T) {
 	assert.NotNil(t, shardOf(server, other, "a.md"))
 }
 
+// TestManifestPageCreateGateway is the v2 path a connection through the API
+// gateway takes: v2 puts a page given no parent under the space homepage, so
+// the create asks for the top level, and a create refused because another run
+// took the title keeps the manifest on that run's page.
+func TestManifestPageCreateGateway(t *testing.T) {
+	for _, race := range []bool{false, true} {
+		t.Run(fmt.Sprintf("race=%v", race), func(t *testing.T) {
+			ctx := t.Context()
+			server := confluencetest.New(t)
+			docsWithHomepage(t, server)
+			var other string
+			server.SetFail(func(r *http.Request) (int, string, bool) {
+				if strings.Contains(r.URL.Path, "/rest/api/") {
+					return http.StatusUnauthorized, `{"code":401,"message":"Unauthorized; scope does not match"}`, true
+				}
+				if race && other == "" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/api/v2/pages") {
+					other = server.AddPage("DOCS", "Team Handbook", "page", "").ID
+				}
+				return 0, "", false
+			})
+			store := manifest.NewStore(confluence.NewAPI(server.URL+"/ex/confluence/cloud-id",
+				confluence.Options{Username: "user", Password: "token"}))
+			store.SetRunFiles("*.md", nil)
+			store.SetManifestPage("Team Handbook")
+			store.SetMissingPage(manifest.MissingPageCreate)
+
+			require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+			require.NoError(t, store.Save(ctx))
+
+			pageID := store.HoldingPage("DOCS")
+			require.NotEmpty(t, pageID)
+			assert.Empty(t, server.Page(pageID).ParentID)
+			if race {
+				assert.Equal(t, other, pageID)
+			}
+			assert.NotNil(t, shardOf(server, pageID, "a.md"))
+		})
+	}
+}
+
+// TestManifestPageCreateForbidden: a create Confluence refuses is an error of
+// Save that names the page and keeps the refusal, and nothing is written.
+func TestManifestPageCreateForbidden(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	docsWithHomepage(t, server)
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+	server.SetFail(func(r *http.Request) (int, string, bool) {
+		if r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == "/rest/api/content" {
+			return http.StatusForbidden, `{"statusCode":403,"message":"Not permitted to create a page"}`, true
+		}
+		return 0, "", false
+	})
+
+	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+	err := store.Save(ctx)
+	require.ErrorIs(t, err, confluence.ErrForbidden)
+	assert.ErrorContains(t, err, `unable to create the manifest page "Team Handbook" in space "DOCS"`)
+	assert.ErrorContains(t, err, "Not permitted to create a page")
+	assert.Empty(t, store.HoldingPage("DOCS"))
+}
+
+// TestManifestPageCreateNothingRecorded: a run that recorded nothing has no
+// mapping to keep, and no page is created for it.
+func TestManifestPageCreateNothingRecorded(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	docsWithHomepage(t, server)
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	_, ok, err := store.Lookup(ctx, "DOCS", "a.md")
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.NoError(t, store.Save(ctx))
+	assert.Equal(t, 0, server.CountRequests("POST", ""))
+	assert.Empty(t, store.HoldingPage("DOCS"))
+}
+
 // TestManifestPageCreateReadOnly: a read-only store creates nothing, and
 // tracks the space from the empty manifest the page would hold.
 func TestManifestPageCreateReadOnly(t *testing.T) {

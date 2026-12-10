@@ -797,3 +797,38 @@ func TestManifestPageFlagsReachTheRun(t *testing.T) {
 		})
 	}
 }
+
+// TestAManifestPageFlagOnTheCommandLineWins: --manifest-page-create on the
+// command line sets aside a MARK_MANIFEST_PAGE_OPTIONAL, or the other way
+// round, rather than colliding with it in Run.
+func TestAManifestPageFlagOnTheCommandLineWins(t *testing.T) {
+	for _, test := range []struct {
+		env              string
+		arg              string
+		optional, create bool
+	}{
+		{"MARK_MANIFEST_PAGE_OPTIONAL", "--manifest-page-create", false, true},
+		{"MARK_MANIFEST_PAGE_CREATE", "--manifest-page-optional", true, false},
+		{"MARK_MANIFEST_PAGE_CREATE", "", false, true},
+	} {
+		t.Run(test.env+" "+test.arg, func(t *testing.T) {
+			noDefaultConfig(t)
+			t.Setenv(test.env, "true")
+			args := []string{"mark", "publish", "-f", "doc.md"}
+			if test.arg != "" {
+				args = append(args, test.arg)
+			}
+
+			var optional, create bool
+			cmd := buildCommand("test", func(_ context.Context, c *cli.Command) error {
+				optional, create = missingManifestPage(c)
+				return nil
+			}, nil)
+			cmd.Writer, cmd.ErrWriter = &bytes.Buffer{}, &bytes.Buffer{}
+			_, _, err := captureOutput(t, func() error { return cmd.Run(context.Background(), args) })
+			require.NoError(t, err)
+			assert.Equal(t, test.optional, optional)
+			assert.Equal(t, test.create, create)
+		})
+	}
+}

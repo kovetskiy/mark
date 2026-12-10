@@ -348,6 +348,7 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 	}
 
 	titleFromH1, titleFromFilename := titleFrom(cmd)
+	manifestPageOptional, manifestPageCreate := missingManifestPage(cmd)
 	parents := splitParents(cmd.String("parents"), cmd.String("parents-delimiter"))
 
 	rendering, err := renderingConfig(cmd)
@@ -408,8 +409,8 @@ func RunPublish(ctx context.Context, cmd *cli.Command) (err error) {
 		Tracking: mark.TrackingConfig{
 			TrackPages:           cmd.Bool("track-pages"),
 			ManifestPage:         cmd.String("manifest-page"),
-			ManifestPageOptional: cmd.Bool("manifest-page-optional"),
-			ManifestPageCreate:   cmd.Bool("manifest-page-create"),
+			ManifestPageOptional: manifestPageOptional,
+			ManifestPageCreate:   manifestPageCreate,
 			ManifestPrefix:       cmd.String("manifest-prefix"),
 			OnOrphan:             report.OnOrphan(cmd.String("on-orphan")),
 			OrphanUnder:          cmd.String("orphan-under"),
