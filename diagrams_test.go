@@ -7,6 +7,7 @@ import (
 	mermaidgo "github.com/dreampuf/mermaid.go"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
@@ -98,37 +99,70 @@ func TestRunReportsEachFilesDiagramFailure(t *testing.T) {
 	assert.ErrorIs(t, err, mermaidgo.ErrRenderException)
 }
 
-// TestConfluenceDeadlineIsNoDiagramFailure: a run whose deadline passes while
-// Confluence is slow fails with the deadline, which is not a diagram's.
-func TestConfluenceDeadlineIsNoDiagramFailure(t *testing.T) {
-	server := outputServer(t)
-	server.SetFail(func(r *http.Request) (int, string, bool) {
-		<-r.Context().Done()
+// TestCallerStoppingInADiagramIsNoDiagramFailure: a run cancelled, or past
+// its deadline, while a diagram is being drawn (here, while it fetches the
+// image it names) fails with the caller's error, which is not a diagram's,
+// although a deadline inside a diagram would otherwise be its timeout.
+func TestCallerStoppingInADiagramIsNoDiagramFailure(t *testing.T) {
+	for name, stop := range map[string]func(fetching <-chan struct{}) (context.Context, context.CancelFunc){
+		"cancelled": func(fetching <-chan struct{}) (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() {
+				<-fetching
+				cancel()
+			}()
 
-		return 0, "", false
-	})
-
-	dir := t.TempDir()
-	writeFile(t, dir, "a.md", outHeader+"<!-- Title: A -->\n\n```d2\na -> b\n```\n")
-
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-
-	err := Run(ctx, Config{
-		PublishConfig: PublishConfig{
-			Rendering: RenderingConfig{Features: []string{"d2"}, D2Output: imageformat.SVG, D2Scale: 1},
-			Output:    io.Discard,
+			return ctx, cancel
 		},
-		Files:           filepath.Join(dir, "*.md"),
-		Connection:      ConnectionConfig{BaseURL: server.URL, Username: "user", Password: "token"},
-		ContinueOnError: true,
-	})
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+		// Long enough to reach the diagram, which then holds the run until
+		// the deadline passes.
+		"deadline": func(<-chan struct{}) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 3*time.Second)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fetching := make(chan struct{})
+			images := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				close(fetching)
+				<-r.Context().Done()
+			}))
+			t.Cleanup(images.Close)
 
-	assert.Empty(t, DiagramFailures(err))
+			server := outputServer(t)
+			dir := t.TempDir()
+			writeFile(t, dir, "a.md", outHeader+"<!-- Title: A -->\n\n```d2\na: {shape: image; icon: "+images.URL+"/a.png}\n```\n")
 
-	_, ok := DiagramFailure(err)
-	assert.False(t, ok)
+			ctx, cancel := stop(fetching)
+			defer cancel()
+
+			err := Run(ctx, Config{
+				PublishConfig: PublishConfig{
+					Rendering: RenderingConfig{
+						Features:       []string{"d2"},
+						D2Output:       imageformat.SVG,
+						D2Scale:        1,
+						D2BundleRemote: true,
+					},
+					Output: io.Discard,
+				},
+				Files:           filepath.Join(dir, "*.md"),
+				Connection:      ConnectionConfig{BaseURL: server.URL, Username: "user", Password: "token"},
+				ContinueOnError: true,
+			})
+			require.ErrorIs(t, err, ctx.Err())
+
+			select {
+			case <-fetching:
+			default:
+				t.Fatal("the run stopped before the diagram was drawn")
+			}
+
+			assert.Empty(t, DiagramFailures(err))
+
+			_, ok := DiagramFailure(err)
+			assert.False(t, ok)
+		})
+	}
 }
 
 // firstFailure is the failure DiagramFailure found, or nil.
