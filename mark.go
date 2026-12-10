@@ -1239,9 +1239,10 @@ func Run(ctx context.Context, config Config) (err error) {
 			// The mapping is keyed on a source path within a space, and neither
 			// is known when publishing straight to a page id. Better said once
 			// than discovered later as a manifest with holes in it.
-			logctx.From(ctx).Warn().Msg(
-				"--track-pages has no effect together with a page id: " +
+			logctx.From(ctx).Warn().Msgf(
+				"%s has no effect together with a page id: "+
 					"the mapping is per space and per file, and neither applies here",
+				n.name("Tracking.TrackPages"),
 			)
 			tracker = nil
 		}
@@ -1373,8 +1374,8 @@ func Run(ctx context.Context, config Config) (err error) {
 	if hierarchy != nil {
 		for _, file := range hierarchy.Outside() {
 			pub.warningsFor(file).Add(report.WarningPlacement,
-				"it is outside --parents-from-path-root %q, so its path says nothing about its parents",
-				hierarchy.Root())
+				"it is outside %s %q, so its path says nothing about its parents",
+				n.name("ParentsFromPathRoot"), hierarchy.Root())
 		}
 	}
 	pub.results = results

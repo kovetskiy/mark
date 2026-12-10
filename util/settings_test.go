@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -105,4 +106,37 @@ func TestPublishFlagsNameConfigFields(t *testing.T) {
 			require.True(t, value.IsValid(), "%s (%s) is not a mark.Config field", field, flag)
 		}
 	}
+}
+
+// TestPublishFlagsCoverNamedFields: every setting mark names through
+// SettingName has a flag in the table, so the command line never names a
+// setting by its Config path; the fields here have no flag of mark publish.
+func TestPublishFlagsCoverNamedFields(t *testing.T) {
+	libraryOnly := []string{"Documents", "DocumentScope", "DocumentKeys", "Mode.Offline", "Tracking.RenameSimilarity"}
+
+	sources, err := filepath.Glob(filepath.Join("..", "*.go"))
+	require.NoError(t, err)
+
+	named := regexp.MustCompile(`\b(?:refuse|refuseLink|setting|name)\("([A-Z][A-Za-z0-9.]*)"|\{"([A-Z][A-Za-z0-9]*\.[A-Z][A-Za-z0-9]*)", [a-z]`)
+
+	found := 0
+	for _, source := range sources {
+		if strings.HasSuffix(source, "_test.go") {
+			continue
+		}
+
+		text, err := os.ReadFile(source)
+		require.NoError(t, err)
+
+		for _, match := range named.FindAllStringSubmatch(string(text), -1) {
+			field := match[1] + match[2]
+			found++
+			if slices.Contains(libraryOnly, field) {
+				continue
+			}
+			assert.Contains(t, publishFlagOf, field, "%s names %s, which publishFlagOf has no flag for", source, field)
+		}
+	}
+
+	require.NotZero(t, found, "the pattern no longer finds the settings mark names")
 }

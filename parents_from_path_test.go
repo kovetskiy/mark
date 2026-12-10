@@ -1184,5 +1184,5 @@ func TestAFileOutsideTheRootIsAPlacementWarning(t *testing.T) {
 	assert.Empty(t, warned["a.md"])
 	require.Len(t, warned["b.md"], 1, out.String())
 	assert.Equal(t, report.WarningPlacement, warned["b.md"][0].Kind)
-	assert.Contains(t, warned["b.md"][0].Message, "outside --parents-from-path-root")
+	assert.Contains(t, warned["b.md"][0].Message, "outside ParentsFromPathRoot")
 }
