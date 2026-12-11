@@ -101,6 +101,29 @@ func TestGatewayGetPageByID(t *testing.T) {
 	assert.Equal(t, 0, server.CountRequests("GET", "/api/v2/pages/"+parent.ID))
 }
 
+// v2 puts a page created without a parent under the space homepage;
+// CreateRootPage asks for the top level, which CreatePage leaves to the API.
+func TestGatewayCreateRootPage(t *testing.T) {
+	api, server := newGatewayAPI(t)
+	home := server.AddPage("DOCS", "Home", "page", "")
+	server.SetHomepage("DOCS", home.ID)
+
+	page, err := api.CreatePage(context.Background(), "DOCS", "page", nil, "Default", "<p/>")
+	require.NoError(t, err)
+	assert.Equal(t, home.ID, server.Page(page.ID).ParentID)
+
+	page, err = api.CreateRootPage(context.Background(), "DOCS", "Root", "<p/>")
+	require.NoError(t, err)
+	assert.Empty(t, server.Page(page.ID).ParentID)
+	var rootLevel []string
+	for _, request := range server.Requests() {
+		if request.Method == http.MethodPost && strings.Contains(request.Query, "root-level=true") {
+			rootLevel = append(rootLevel, request.Path)
+		}
+	}
+	assert.Len(t, rootLevel, 1)
+}
+
 func TestGatewayCreateAndUpdatePage(t *testing.T) {
 	api, server := newGatewayAPI(t)
 	parent := server.AddPage("DOCS", "Parent", "page", "")

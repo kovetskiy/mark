@@ -184,7 +184,10 @@ type Report struct {
 // the run, or by then held a mapping another run kept. A renamed document there
 // got a new page, no orphan was reported, and under --no-overwrite every
 // existing page was left alone, as it will be on every run until the page
-// holds this space's mapping.
+// holds this space's mapping. Under --manifest-page-create
+// (ManifestPageCreate) a space is listed only when the page, missing when the
+// run began, held another run's mapping by its end; the run itself published
+// there as tracked from an empty mapping.
 type Untracked struct {
 	Space string `json:"space"`
 	// ManifestPage is the title or id the manifest page was given as.
