@@ -270,6 +270,7 @@ func templates(ctx context.Context, users UserLookup) (*template.Template, error
 			`<ac:parameter ac:name="src"><ri:url ri:value="{{ .URL | xmlesc }}" /></ac:parameter>`,
 			`{{ if .Frameborder }}<ac:parameter ac:name="frameborder">{{ .Frameborder | xmlesc }}</ac:parameter>{{ end }}`,
 			`{{ if .Scrolling }}<ac:parameter ac:name="scrolling">{{ .Scrolling | xmlesc }}</ac:parameter>{{ end }}`,
+			`{{ if ne .Allowfullscreen nil }}<ac:parameter ac:name="allowfullscreen">{{ .Allowfullscreen | xmlesc }}</ac:parameter>{{ end }}`,
 			`{{ if .Align }}<ac:parameter ac:name="align">{{ .Align | xmlesc }}</ac:parameter>{{ end }}`,
 			`<ac:parameter ac:name="width">{{ or .Width "640px" | xmlesc }}</ac:parameter>`,
 			`<ac:parameter ac:name="height">{{ or .Height "360px" | xmlesc }}</ac:parameter>`,

@@ -96,6 +96,37 @@ func TestIframeScrollingIsNamedScrolling(t *testing.T) {
 	assert.Contains(t, rendered, `ri:value="https://example.com/?a=1&amp;b=2"`)
 }
 
+func TestIframeAllowfullscreen(t *testing.T) {
+	lib, err := New(t.Context(), nil)
+	require.NoError(t, err)
+
+	cases := []struct {
+		value any
+		want  string
+	}{
+		{true, "true"},
+		{false, "false"},
+		{"true", "true"},
+		{"false", "false"},
+		{"a&b", "a&amp;b"},
+		{nil, ""},
+	}
+
+	for _, tc := range cases {
+		data := map[string]any{"URL": "https://example.com"}
+		if tc.value != nil {
+			data["Allowfullscreen"] = tc.value
+		}
+		var out strings.Builder
+		require.NoError(t, lib.Templates.ExecuteTemplate(&out, "ac:iframe", data))
+		if tc.want == "" {
+			assert.NotContains(t, out.String(), `ac:name="allowfullscreen"`)
+		} else {
+			assert.Contains(t, out.String(), `<ac:parameter ac:name="allowfullscreen">`+tc.want+`</ac:parameter>`)
+		}
+	}
+}
+
 // TestColumnBodyIsRichText: a column's body is storage format, as ac:box's
 // and ac:panel's are. Escaping it, which it alone of the rich-text templates
 // did, put any markup in it on the page as literal text. The width is a plain
