@@ -1400,6 +1400,26 @@ func (api *API) CreatePage(
 	title string,
 	body string,
 ) (*PageInfo, error) {
+	return api.createPage(ctx, space, pageType, parent, title, body, false)
+}
+
+// CreateRootPage creates a page at the top level of space. CreatePage given no
+// parent leaves the place to the API: v1 puts the page at the top level, and
+// v2, which a connection through the API gateway uses, under the space
+// homepage.
+func (api *API) CreateRootPage(ctx context.Context, space, title, body string) (*PageInfo, error) {
+	return api.createPage(ctx, space, ContentPage, nil, title, body, true)
+}
+
+func (api *API) createPage(
+	ctx context.Context,
+	space string,
+	pageType ContentType,
+	parent *PageInfo,
+	title string,
+	body string,
+	rootLevel bool,
+) (*PageInfo, error) {
 	parentID := ""
 	if parent != nil {
 		parentID = parent.ID
@@ -1407,7 +1427,7 @@ func (api *API) CreatePage(
 
 	create := func() (*PageInfo, error) {
 		if api.gateway {
-			return api.createPageV2(ctx, space, pageType, parentID, "", title, body)
+			return api.createPageV2(ctx, space, pageType, parentID, "", title, body, rootLevel)
 		}
 		return api.createPageV1(ctx, space, pageType, parent, title, body)
 	}
@@ -1418,6 +1438,11 @@ func (api *API) CreatePage(
 
 	page, err := retryUnavailable(ctx, api, fmt.Sprintf("create page %q in space %s", title, space), create, landed)
 	if err != nil {
+		// A refusal may be a title taken since FindPage missed it, so that
+		// miss is not answered from the cache again.
+		if statusOf(err) != 0 {
+			api.invalidatePage(space, title, pageType)
+		}
 		return nil, err
 	}
 
@@ -2755,7 +2780,7 @@ func (api *API) CreatePageWithFolderParent(
 	body string,
 ) (*PageInfo, error) {
 	create := func() (*PageInfo, error) {
-		return api.createPageV2(ctx, space, pageType, folderID, ContentFolder, title, body)
+		return api.createPageV2(ctx, space, pageType, folderID, ContentFolder, title, body, false)
 	}
 	// Through v2 as well: v1 does not show a folder among the ancestors.
 	landed := api.createLanded(ctx, func() (*PageInfo, error) {

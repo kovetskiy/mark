@@ -412,6 +412,12 @@ type TrackingConfig struct {
 	// published.
 	ManifestPageOptional bool
 
+	// ManifestPageCreate tracks a space where ManifestPage does not exist from
+	// an empty manifest, and creates the page when the mapping is saved; see
+	// docs/page-tree.md. Requires ManifestPage as a title; excludes
+	// ManifestPageOptional.
+	ManifestPageCreate bool
+
 	ManifestPrefix string
 	OnOrphan       report.OnOrphan // report.OnOrphanReport (also ""), OnOrphanArchive or OnOrphanDelete
 	OrphanUnder    string
@@ -470,6 +476,19 @@ type TrackingConfig struct {
 	// taken, at its document's turn; a run with nothing to match makes no
 	// request for it.
 	RenameSimilarity float64
+}
+
+// missingPage is what the manifest store does where ManifestPage is missing.
+// Run refuses the two options together.
+func (t TrackingConfig) missingPage() manifest.MissingPage {
+	switch {
+	case t.ManifestPageCreate:
+		return manifest.MissingPageCreate
+	case t.ManifestPageOptional:
+		return manifest.MissingPageUntracked
+	default:
+		return manifest.MissingPageFail
+	}
 }
 
 // RenderingConfig is how a document becomes storage format: diagrams,
@@ -942,6 +961,23 @@ func Run(ctx context.Context, config Config) (err error) {
 			"--manifest-page (Tracking.ManifestPage): it says what to do when that page is missing")
 	}
 
+	if config.Tracking.ManifestPageCreate {
+		manifestPage := strings.TrimSpace(config.Tracking.ManifestPage)
+		switch {
+		case manifestPage == "":
+			return fmt.Errorf("--manifest-page-create (Tracking.ManifestPageCreate) requires " +
+				"--manifest-page (Tracking.ManifestPage): it names the page to create")
+		case config.Tracking.ManifestPageOptional:
+			return fmt.Errorf("--manifest-page-create (Tracking.ManifestPageCreate) cannot be combined with " +
+				"--manifest-page-optional (Tracking.ManifestPageOptional): a missing manifest page is either " +
+				"created or done without")
+		case manifest.IsPageID(manifestPage):
+			return fmt.Errorf("--manifest-page-create (Tracking.ManifestPageCreate) needs --manifest-page "+
+				"(Tracking.ManifestPage) to be a title, and %q is read as a page id first: a new page cannot "+
+				"be given an id, and a missing one is more likely mistyped than a title to create", manifestPage)
+		}
+	}
+
 	if config.Tracking.ManifestPage != "" && !config.Tracking.TrackPages {
 		return fmt.Errorf("--manifest-page requires --track-pages: " +
 			"it says where the page manifest is kept, and nothing else keeps one")
@@ -1095,7 +1131,7 @@ func Run(ctx context.Context, config Config) (err error) {
 		}
 		tracker.SetManifestPage(config.Tracking.ManifestPage)
 		tracker.SetPartial(config.Tracking.Partial)
-		tracker.SetManifestPageOptional(config.Tracking.ManifestPageOptional)
+		tracker.SetMissingPage(config.Tracking.missingPage())
 		// Normalised above, so this cannot fail.
 		if err := tracker.SetPropertyKeyPrefix(manifestPrefix); err != nil {
 			return err

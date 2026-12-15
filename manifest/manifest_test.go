@@ -38,6 +38,14 @@ func newStoreOn(t *testing.T, server *confluencetest.Server) *manifest.Store {
 	return store
 }
 
+// newReadOnlyStoreOn is newStoreOn for a dry run.
+func newReadOnlyStoreOn(t *testing.T, server *confluencetest.Server) *manifest.Store {
+	t.Helper()
+	store := manifest.NewReadOnlyStore(confluence.NewAPI(server.URL, confluence.Options{Username: "user", Password: "token"}))
+	store.SetRunFiles("*.md", nil)
+	return store
+}
+
 // spaceID resolves a space key the way the store does, so assertions can look
 // the property up by the same id.
 func spaceID(t *testing.T, server *confluencetest.Server, key string) string {
@@ -1126,6 +1134,232 @@ func TestManifestPageOptionalMissing(t *testing.T) {
 	assert.Nil(t, shardOf(server, homeID, "a.md"), "nor on the homepage")
 
 	assert.Equal(t, []string{"DOCS"}, store.UntrackedSpaces())
+}
+
+// TestManifestPageCreateAtSave: under MissingPageCreate a missing manifest page
+// is created by Save, not by the read that found it missing, at the top level
+// of the space, and what the run recorded is saved on it.
+func TestManifestPageCreateAtSave(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	docsWithHomepage(t, server)
+	store.SetManifestPage("Team <Handbook> & Co")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+	assert.False(t, store.Untracked("DOCS"))
+	assert.Empty(t, store.HoldingPage("DOCS"))
+	assert.Equal(t, 0, server.CountRequests("POST", "/content"), "nothing is created before Save")
+
+	require.NoError(t, store.Save(ctx))
+	require.NoError(t, store.Save(ctx))
+
+	pageID := store.HoldingPage("DOCS")
+	require.NotEmpty(t, pageID)
+	page := server.Page(pageID)
+	assert.Equal(t, "Team <Handbook> & Co", page.Title)
+	assert.Empty(t, page.ParentID)
+	assert.Contains(t, page.Body, "page manifest of space DOCS")
+	assert.NotNil(t, shardOf(server, pageID, "a.md"))
+	assert.Empty(t, store.UntrackedSpaces())
+
+	next := newStoreOn(t, server)
+	next.SetManifestPage("Team <Handbook> & Co")
+	next.SetMissingPage(manifest.MissingPageCreate)
+	entry, ok, err := next.Lookup(ctx, "DOCS", "a.md")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "1", entry.PageID)
+	assert.Equal(t, pageID, next.HoldingPage("DOCS"), "found, not created again")
+}
+
+// TestManifestPageCreatePublishedByTheRun: a page of the title the run
+// published itself is kept, not created beside.
+func TestManifestPageCreatePublishedByTheRun(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	homeID := docsWithHomepage(t, server)
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+	published := server.AddPage("DOCS", "Team Handbook", "page", homeID)
+	require.NoError(t, store.Save(ctx))
+
+	assert.Equal(t, published.ID, store.HoldingPage("DOCS"))
+	assert.NotNil(t, shardOf(server, published.ID, "a.md"))
+}
+
+// TestManifestPageCreateRefusedTitle: a create refused because the title is
+// taken -- another run made the page between the lookup and the create --
+// keeps the manifest on the page that took it.
+func TestManifestPageCreateRefusedTitle(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	docsWithHomepage(t, server)
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	var other string
+	server.SetFail(func(r *http.Request) (int, string, bool) {
+		if other == "" && r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == "/rest/api/content" {
+			other = server.AddPage("DOCS", "Team Handbook", "page", "").ID
+		}
+		return 0, "", false
+	})
+
+	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+	require.NoError(t, store.Save(ctx))
+
+	require.NotEmpty(t, other)
+	assert.Equal(t, other, store.HoldingPage("DOCS"))
+	assert.NotNil(t, shardOf(server, other, "a.md"))
+}
+
+// TestManifestPageCreateGateway is the v2 path a connection through the API
+// gateway takes: v2 puts a page given no parent under the space homepage, so
+// the create asks for the top level, and a create refused because another run
+// took the title keeps the manifest on that run's page.
+func TestManifestPageCreateGateway(t *testing.T) {
+	for _, race := range []bool{false, true} {
+		t.Run(fmt.Sprintf("race=%v", race), func(t *testing.T) {
+			ctx := t.Context()
+			server := confluencetest.New(t)
+			docsWithHomepage(t, server)
+			var other string
+			server.SetFail(func(r *http.Request) (int, string, bool) {
+				if strings.Contains(r.URL.Path, "/rest/api/") {
+					return http.StatusUnauthorized, `{"code":401,"message":"Unauthorized; scope does not match"}`, true
+				}
+				if race && other == "" && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/api/v2/pages") {
+					other = server.AddPage("DOCS", "Team Handbook", "page", "").ID
+				}
+				return 0, "", false
+			})
+			store := manifest.NewStore(confluence.NewAPI(server.URL+"/ex/confluence/cloud-id",
+				confluence.Options{Username: "user", Password: "token"}))
+			store.SetRunFiles("*.md", nil)
+			store.SetManifestPage("Team Handbook")
+			store.SetMissingPage(manifest.MissingPageCreate)
+
+			require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+			require.NoError(t, store.Save(ctx))
+
+			pageID := store.HoldingPage("DOCS")
+			require.NotEmpty(t, pageID)
+			assert.Empty(t, server.Page(pageID).ParentID)
+			if race {
+				assert.Equal(t, other, pageID)
+			}
+			assert.NotNil(t, shardOf(server, pageID, "a.md"))
+		})
+	}
+}
+
+// TestManifestPageCreateForbidden: a create Confluence refuses is an error of
+// Save that names the page and keeps the refusal, and nothing is written.
+func TestManifestPageCreateForbidden(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	docsWithHomepage(t, server)
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+	server.SetFail(func(r *http.Request) (int, string, bool) {
+		if r.Method == http.MethodPost && strings.TrimSuffix(r.URL.Path, "/") == "/rest/api/content" {
+			return http.StatusForbidden, `{"statusCode":403,"message":"Not permitted to create a page"}`, true
+		}
+		return 0, "", false
+	})
+
+	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+	err := store.Save(ctx)
+	require.ErrorIs(t, err, confluence.ErrForbidden)
+	assert.ErrorContains(t, err, `unable to create the manifest page "Team Handbook" in space "DOCS"`)
+	assert.ErrorContains(t, err, "Not permitted to create a page")
+	assert.Empty(t, store.HoldingPage("DOCS"))
+}
+
+// TestManifestPageCreateEachSpace: each space whose manifest page is missing
+// gets a page of its own, in that space, and one the run only read from gets
+// none.
+func TestManifestPageCreateEachSpace(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	for _, key := range []string{"DOCS", "OPS", "READ"} {
+		home := server.AddPage(key, "Home", "page", "")
+		server.SetHomepage(key, home.ID)
+	}
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+	require.NoError(t, store.Record(ctx, "OPS", "b.md", "2", "B", ""))
+	_, _, err := store.Lookup(ctx, "READ", "c.md")
+	require.NoError(t, err)
+	require.NoError(t, store.Save(ctx))
+
+	for key, path := range map[string]string{"DOCS": "a.md", "OPS": "b.md"} {
+		pageID := store.HoldingPage(key)
+		require.NotEmpty(t, pageID, key)
+		created := server.Page(pageID)
+		assert.Equal(t, key, created.SpaceKey)
+		assert.Equal(t, "Team Handbook", created.Title)
+		assert.NotNil(t, shardOf(server, pageID, path), key)
+	}
+	assert.NotEqual(t, store.HoldingPage("DOCS"), store.HoldingPage("OPS"))
+	assert.Empty(t, store.HoldingPage("READ"))
+}
+
+// TestManifestPageCreateNothingRecorded: a run that recorded nothing has no
+// mapping to keep, and no page is created for it.
+func TestManifestPageCreateNothingRecorded(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	docsWithHomepage(t, server)
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	_, ok, err := store.Lookup(ctx, "DOCS", "a.md")
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.NoError(t, store.Save(ctx))
+	assert.Equal(t, 0, server.CountRequests("POST", ""))
+	assert.Empty(t, store.HoldingPage("DOCS"))
+}
+
+// TestManifestPageCreateReadOnly: a read-only store creates nothing, and
+// tracks the space from the empty manifest the page would hold.
+func TestManifestPageCreateReadOnly(t *testing.T) {
+	ctx := t.Context()
+	server := confluencetest.New(t)
+	docsWithHomepage(t, server)
+	store := newReadOnlyStoreOn(t, server)
+	store.SetManifestPage("Team Handbook")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	server.ResetRequests()
+	require.NoError(t, store.Record(ctx, "DOCS", "a.md", "1", "A", ""))
+	require.NoError(t, store.Save(ctx))
+	assert.False(t, store.Untracked("DOCS"))
+	assert.Empty(t, store.UntrackedSpaces())
+	assert.Equal(t, 0, server.CountRequests("POST", ""))
+	assert.Equal(t, 0, server.CountRequests("PUT", ""))
+}
+
+// TestManifestPageCreateNotByID: an id cannot be given to a new page, so a
+// missing page named by one is still a *MissingPageError.
+func TestManifestPageCreateNotByID(t *testing.T) {
+	ctx := t.Context()
+	store, server := newStore(t)
+	docsWithHomepage(t, server)
+	store.SetManifestPage("999999")
+	store.SetMissingPage(manifest.MissingPageCreate)
+
+	_, _, err := store.Lookup(ctx, "DOCS", "a.md")
+	var missing *manifest.MissingPageError
+	require.ErrorAs(t, err, &missing)
+	assert.NotContains(t, err.Error(), "--manifest-page-create")
+	assert.Equal(t, 0, server.CountRequests("POST", ""))
 }
 
 // TestManifestPageOptionalPublishedLate: a run may publish the manifest page

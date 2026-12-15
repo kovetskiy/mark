@@ -629,8 +629,12 @@ type ancestor = struct {
 //
 // parentType is sent only when given: "folder" for a folder parent, which is
 // what CreatePageWithFolderParent has always named, and nothing for a page,
-// v2's default.
-func (api *API) createPageV2(ctx context.Context, space string, pageType ContentType, parentID string, parentType ContentType, title, body string) (*PageInfo, error) {
+// v2's default. rootLevel asks for the top level of the space for a page
+// given no parent, which v2 would otherwise put under the space homepage.
+func (api *API) createPageV2(
+	ctx context.Context, space string, pageType ContentType, parentID string, parentType ContentType, title, body string,
+	rootLevel bool,
+) (*PageInfo, error) {
 	spaceID, err := api.GetSpaceID(ctx, space)
 	if err != nil {
 		return nil, err
@@ -654,7 +658,12 @@ func (api *API) createPageV2(ctx context.Context, space string, pageType Content
 		}
 	}
 
-	result, err := send[contentV2](ctx, api.v2, http.MethodPost, []string{v2Collection(pageType)}, payload)
+	var query url.Values
+	if rootLevel && parentID == "" && pageType != ContentBlogPost {
+		query = url.Values{"root-level": {"true"}}
+	}
+
+	result, err := sendQuery[contentV2](ctx, api.v2, http.MethodPost, []string{v2Collection(pageType)}, query, payload)
 	if statusOf(err) != 0 {
 		return nil, api.explainCreateFailure(ctx, space, title, pageType, err)
 	}
