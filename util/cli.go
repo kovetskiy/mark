@@ -75,6 +75,11 @@ func buildCommand(version string, publish, export cli.ActionFunc) *cli.Command {
 		EnableShellCompletion: true,
 		Action:                runRoot,
 		OnUsageError:          publishFlagHint(publishCommand.Flags),
+		// Run returns every error to its caller, which reports it and picks
+		// the exit status. Without this, cli exits the process itself on any
+		// error wrapping an ExitCode method, such as a failed
+		// --password-command's *exec.ExitError.
+		ExitErrHandler: func(context.Context, *cli.Command, error) {},
 		Commands: []*cli.Command{publishCommand, {
 			Name:  ExportCommand,
 			Usage: "export a Confluence page, or a tree of them, to markdown (experimental)",
