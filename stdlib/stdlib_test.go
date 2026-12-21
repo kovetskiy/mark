@@ -96,35 +96,30 @@ func TestIframeScrollingIsNamedScrolling(t *testing.T) {
 	assert.Contains(t, rendered, `ri:value="https://example.com/?a=1&amp;b=2"`)
 }
 
+// TestIframeAllowfullscreen: an explicit false is sent, unlike the template's
+// other optional parameters, and only leaving the setting out omits it.
 func TestIframeAllowfullscreen(t *testing.T) {
 	lib, err := New(t.Context(), nil)
 	require.NoError(t, err)
 
-	cases := []struct {
-		value any
-		want  string
-	}{
-		{true, "true"},
-		{false, "false"},
-		{"true", "true"},
-		{"false", "false"},
-		{"a&b", "a&amp;b"},
-		{nil, ""},
-	}
-
-	for _, tc := range cases {
-		data := map[string]any{"URL": "https://example.com"}
-		if tc.value != nil {
-			data["Allowfullscreen"] = tc.value
-		}
+	render := func(data map[string]any) string {
 		var out strings.Builder
 		require.NoError(t, lib.Templates.ExecuteTemplate(&out, "ac:iframe", data))
-		if tc.want == "" {
-			assert.NotContains(t, out.String(), `ac:name="allowfullscreen"`)
-		} else {
-			assert.Contains(t, out.String(), `<ac:parameter ac:name="allowfullscreen">`+tc.want+`</ac:parameter>`)
-		}
+
+		return out.String()
 	}
+
+	for value, want := range map[any]string{
+		true:    "true",
+		false:   "false",
+		"false": "false",
+		"a&b":   "a&amp;b",
+	} {
+		assert.Contains(t, render(map[string]any{"Allowfullscreen": value}),
+			`<ac:parameter ac:name="allowfullscreen">`+want+`</ac:parameter>`)
+	}
+
+	assert.NotContains(t, render(map[string]any{}), "allowfullscreen")
 }
 
 // TestColumnBodyIsRichText: a column's body is storage format, as ac:box's
