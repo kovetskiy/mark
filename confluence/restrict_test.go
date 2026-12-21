@@ -180,6 +180,54 @@ func TestRestrictPageUpdatesTakesNoContent(t *testing.T) {
 	assert.True(t, restricted)
 }
 
+// TestRestrictPageUpdatesExperimentalFallback: Data Center 10.2 answers the
+// POST to /rest/api/content/{id}/restriction with 405, and the lock is then
+// added through the experimental endpoint, by username. A Confluence that has
+// neither endpoint still reports itself as too old.
+func TestRestrictPageUpdatesExperimentalFallback(t *testing.T) {
+	for name, tc := range map[string]struct {
+		refusal, experimental int
+		wantErr               string
+	}{
+		"method not allowed": {http.StatusMethodNotAllowed, http.StatusOK, ""},
+		"not found":          {http.StatusNotFound, http.StatusOK, ""},
+		"neither endpoint":   {http.StatusMethodNotAllowed, http.StatusNotFound, "too old"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var experimental []*http.Request
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /rest/api/user/current":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"username":"current","userKey":"key-1"}`))
+				case "POST /rest/api/content/1/restriction":
+					w.WriteHeader(tc.refusal)
+				case "PUT /rest/experimental/content/1/restriction/byOperation/update/user":
+					experimental = append(experimental, r)
+					w.WriteHeader(tc.experimental)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			// A Personal Access Token: no login, so the username is asked for.
+			api := confluence.NewAPI(server.URL, confluence.Options{Password: "token"})
+			err := api.RestrictPageUpdates(context.Background(), &confluence.PageInfo{ID: "1"}, "")
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+
+			require.Len(t, experimental, 1)
+			assert.Equal(t, "current", experimental[0].URL.Query().Get("userName"))
+			assert.Equal(t, "no-check", experimental[0].Header.Get("X-Atlassian-Token"))
+			assert.Equal(t, "Bearer token", experimental[0].Header.Get("Authorization"))
+		})
+	}
+}
+
 // TestRestrictPageUpdatesServerCurrentUser: on Server and Data Center an empty
 // name restricts the page to the login api authenticates with, or, for a
 // Personal Access Token, to the username the current user has.

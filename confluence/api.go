@@ -2330,11 +2330,7 @@ func (api *API) RestrictPageUpdates(
 		return nil
 	}
 
-	// Through do rather than send: nothing in the answer is used, and Data
-	// Center answers this one with 204 and no body, which send -- asked for a
-	// value -- would take for a failure of a restriction already applied.
-	restrict := func() (struct{}, error) {
-		var answer any
+	err = api.addUpdateRestriction(ctx, page.ID, id, func(answer any) error {
 		_, err := api.v1.do(
 			ctx, nil, http.MethodPost, []string{"content", page.ID, "restriction"}, nil,
 			[]map[string]any{
@@ -2347,18 +2343,50 @@ func (api *API) RestrictPageUpdates(
 					},
 				},
 			},
-			&answer,
+			answer,
 		)
-		// Adding a user who may update already changes nothing.
-		return struct{}{}, markRepeatable(err)
-	}
-	locked := func() (struct{}, bool, error) {
-		return struct{}{}, api.updatesRestrictedTo(ctx, page.ID, id), nil
-	}
+		return err
+	})
 
-	_, err = retryUnavailable(ctx, api, "restrict updates of page "+page.ID, restrict, locked)
+	// Data Center 10.2 refuses that POST with a 405. The experimental endpoint
+	// also adds the one user and leaves every other restriction as it is, which
+	// the replacing PUT of /rest/api would not.
+	if status := statusOf(err); !cloud && (status == http.StatusNotFound || status == http.StatusMethodNotAllowed) {
+		logctx.From(ctx).Debug().Err(err).Msgf(
+			"restricting updates of page %s was refused; trying the experimental endpoint", page.ID,
+		)
+		err = api.addUpdateRestriction(ctx, page.ID, id, func(answer any) error {
+			_, err := api.site.do(
+				ctx, http.Header{"X-Atlassian-Token": {"no-check"}}, http.MethodPut,
+				[]string{"rest", "experimental", "content", page.ID, "restriction", "byOperation", "update", "user"},
+				url.Values{"userName": {id}}, nil, answer,
+			)
+			return err
+		})
+	}
 
 	return api.restrictionError(ctx, "restrict updates of page "+page.ID, err)
+}
+
+// addUpdateRestriction calls add, which adds user to those who may update the
+// page, until it succeeds or the page turns out to be restricted to user.
+//
+// add is to use do rather than send: nothing in the answer is used, and Data
+// Center answers with no body, which send -- asked for a value -- would take
+// for a failure of a restriction already applied.
+func (api *API) addUpdateRestriction(ctx context.Context, pageID, user string, add func(answer any) error) error {
+	_, err := retryUnavailable(ctx, api, "restrict updates of page "+pageID,
+		func() (struct{}, error) {
+			var answer any
+			// Adding a user who may update already changes nothing.
+			return struct{}{}, markRepeatable(add(&answer))
+		},
+		func() (struct{}, bool, error) {
+			return struct{}{}, api.updatesRestrictedTo(ctx, pageID, user), nil
+		},
+	)
+
+	return err
 }
 
 // CreateFolder creates a folder called title through the v2 API, under
