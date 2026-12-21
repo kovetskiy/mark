@@ -14,7 +14,7 @@ require (
 	github.com/rs/zerolog v1.35.1
 	github.com/stretchr/testify v1.12.1
 	github.com/urfave/cli-altsrc/v3 v3.1.0
-	github.com/urfave/cli/v3 v3.15.2
+	github.com/urfave/cli/v3 v3.16.0
 	github.com/yuin/goldmark-emoji/v2 v2.0.3
 	github.com/yuin/goldmark/v2 v2.2.0
 	go.yaml.in/yaml/v3 v3.0.6
