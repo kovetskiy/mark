@@ -319,7 +319,9 @@ By default, mark provides several built-in templates and macros:
     * `hide`
   * Width: Width in px. Defaults to "640px"
   * Height: Height in px. Defaults to "360px"
-  * Allowfullscreen: Set to `true` or `false` to control fullscreen. Omit to leave the parameter out.
+  * Allowfullscreen: Allow or prevent showing the iframe in full screen. Left out unless specified.
+    * `true`
+    * `false`
   * Scrolling: Allow or prevent scrolling in the iframe to see additional content.
     * `yes`
     * `no`
