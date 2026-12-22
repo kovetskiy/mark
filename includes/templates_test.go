@@ -319,3 +319,15 @@ func TestProcessIncludesInContinuationParagraphs(t *testing.T) {
 		assert.Equal(t, input, string(output))
 	})
 }
+
+func TestProcessIncludesStripsBOM(t *testing.T) {
+	dir := t.TempDir()
+	// UTF-8 BOM followed by CRLF content, as Windows editors save it.
+	content := []byte("\xef\xbb\xbf# Heading\r\n\r\nBody.\r\n")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "bom.md"), content, 0o600))
+
+	_, output, modified, err := ProcessIncludes(dir, "", []byte("<!-- Include: bom.md -->\n"), template.New("test"))
+	require.NoError(t, err)
+	assert.True(t, modified)
+	assert.Equal(t, "# Heading\n\nBody.\n\n", string(output))
+}
