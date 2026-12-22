@@ -350,3 +350,23 @@ func TestLinkResolverSkipsNonMarkdownFilesWithOnlyHalfAPage(t *testing.T) {
 		})
 	}
 }
+
+func TestLinkResolverHeadingAnchorIgnoresSpaceCase(t *testing.T) {
+	base := t.TempDir()
+	require.NoError(t, os.WriteFile(
+		filepath.Join(base, "other.md"),
+		[]byte("<!-- Space: docs -->\n<!-- Title: Page -->\n\n## Setup\n\nBody.\n"),
+		0o600,
+	))
+
+	api, _ := pageAPI(t)
+	resolver := &LinkResolver{
+		API:     api,
+		Base:    base,
+		Extract: metadata.ExtractOptions{Space: "DOCS"},
+	}
+
+	resolved, err := resolver.Resolve(t.Context(), "other.md#setup", "")
+	require.NoError(t, err)
+	assert.Equal(t, "ac:Page#Setup", resolved)
+}
