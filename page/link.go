@@ -456,7 +456,7 @@ func resolveLink(
 		//
 		// Only within one space: an ri:page with no ri:space-key means this
 		// space, while the URL carries its own space in it.
-		if link.hash != "" && linkMeta.Space == opts.Space {
+		if link.hash != "" && strings.EqualFold(linkMeta.Space, opts.Space) {
 			if anchor := headingAnchor(linkBody, link.hash); anchor != "" {
 				return "ac:" + linkMeta.Title + "#" + anchor, nil, nil
 			}
