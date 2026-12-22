@@ -412,7 +412,7 @@ By default, mark provides several built-in templates and macros:
   * Width: Width of the column
   * Body: The content of the column, rich text as in `ac:box` and `ac:panel`: Markdown and storage-format markup are rendered, not shown as text
 
-* template: `ac:multimedia` to embedd an attached video, animation or other multimedia files in a Confluence page
+* template: `ac:multimedia` to embed an attached video, animation or other multimedia files in a Confluence page
   * Name: Name of the file
   * Width: Width of the video (optional)
   * AutoPlay: Start playing the file on page load (default: false)
