@@ -157,3 +157,29 @@ func TestCancellingTheCloudProbeIsNotAFolderRefusal(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotContains(t, err.Error(), "only available on Confluence Cloud")
 }
+
+func TestGatewayRepublishPreservesInlineComments(t *testing.T) {
+	server := confluencetest.New(t)
+	home := server.AddPage("DOCS", "Home", "page", "")
+	server.SetHomepage("DOCS", home.ID)
+	guide := server.AddPage("DOCS", "Guide", "page", home.ID)
+	const marker = `<ac:inline-comment-marker ac:ref="thread-1">the guide</ac:inline-comment-marker>`
+	server.EditPage(guide.ID, "<p>Read "+marker+".</p>")
+	server.SetFail(func(r *http.Request) (int, string, bool) {
+		if strings.Contains(r.URL.Path, "/rest/api/") {
+			return http.StatusGone, `{"message":"This deprecated endpoint has been removed."}`, true
+		}
+		if strings.HasSuffix(r.URL.Path, "/api/v2/pages/"+guide.ID+"/inline-comments") {
+			return http.StatusOK, `{"results":[{"status":"current","resolutionStatus":"open",
+				"properties":{"inlineMarkerRef":"thread-1","inlineOriginalSelection":"the guide"}}]}`, true
+		}
+		return 0, "", false
+	})
+
+	dir := t.TempDir()
+	writeFile(t, dir, "guide.md", "<!-- Space: DOCS -->\n<!-- Title: Guide -->\n\nPlease read the guide.\n")
+	config := publishConfig(server.URL+"/ex/confluence/cloud-id", filepath.Join(dir, "guide.md"))
+	config.Update.PreserveComments = true
+	require.NoError(t, Run(t.Context(), config))
+	assert.Contains(t, server.Page(guide.ID).Body, "Please read "+marker+".")
+}

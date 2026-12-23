@@ -1371,6 +1371,10 @@ func (api *API) GetPageByIDExpanded(ctx context.Context, pageID string, expand s
 }
 
 func (api *API) GetInlineComments(ctx context.Context, pageID string) (*InlineComments, error) {
+	if api.gateway {
+		return api.getInlineCommentsV2(ctx, pageID)
+	}
+
 	all := &InlineComments{}
 
 	results, err := listV1(

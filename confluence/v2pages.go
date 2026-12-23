@@ -818,3 +818,52 @@ func (api *API) getPageLabelsV2(ctx context.Context, page *PageInfo, prefix stri
 
 	return &LabelInfo{Labels: labels, Size: len(labels)}, nil
 }
+
+// getInlineCommentsV2 reads root threads. Replies share their parent's marker.
+// Keep resolved threads too, as on v1, so a page edit preserves their anchors.
+func (api *API) getInlineCommentsV2(ctx context.Context, pageID string) (*InlineComments, error) {
+	type inlineCommentV2 struct {
+		Properties struct {
+			MarkerRef         string `json:"inlineMarkerRef"`
+			OriginalSelection string `json:"inlineOriginalSelection"`
+		} `json:"properties"`
+	}
+
+	collection, err := api.collectionOfV2(ctx, pageID)
+	if err != nil {
+		return nil, fmt.Errorf("unable to read inline comments of page %s: %w", pageID, err)
+	}
+
+	// Treat a 404 as an error. Publishing with an empty listing would erase
+	// the markers on a page whose comments the token cannot read.
+	all := &InlineComments{}
+	var markerErr error
+	err = walkV2(
+		ctx, api, []string{collection, pageID, "inline-comments"},
+		url.Values{"limit": {"100"}, "status": {"current"}}, "read inline comments of page "+pageID, false,
+		func(c inlineCommentV2) bool {
+			if c.Properties.MarkerRef == "" {
+				markerErr = fmt.Errorf("inline comment on page %s has no marker reference", pageID)
+				return true
+			}
+			all.Results = append(all.Results, InlineCommentResult{
+				Extensions: InlineCommentExtensions{
+					Location: "inline",
+					InlineProperties: InlineCommentProperties{
+						MarkerRef:         c.Properties.MarkerRef,
+						OriginalSelection: c.Properties.OriginalSelection,
+					},
+				},
+			})
+			return false
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	if markerErr != nil {
+		return nil, markerErr
+	}
+
+	return all, nil
+}
