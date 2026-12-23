@@ -521,8 +521,13 @@ type listing[T any] struct {
 // send sends body to path with method and decodes the answer as a T. An
 // empty answer is an error, not a zero T.
 func send[T any](ctx context.Context, c *client, method string, path []string, body any) (T, error) {
+	return sendQuery[T](ctx, c, method, path, nil, body)
+}
+
+// sendQuery is send with a query string.
+func sendQuery[T any](ctx context.Context, c *client, method string, path []string, query url.Values, body any) (T, error) {
 	var out T
-	answer, err := c.do(ctx, nil, method, path, nil, body, &out)
+	answer, err := c.do(ctx, nil, method, path, query, body, &out)
 
 	return out, valueIn(answer, &out, err)
 }

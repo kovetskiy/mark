@@ -3163,12 +3163,19 @@ func (s *Server) createPageV2(w http.ResponseWriter, r *http.Request, pageType s
 		}
 	}
 
+	// v2 puts a page given no parent under the space homepage, unless it is
+	// asked for the top level with root-level.
+	parentID := payload.ParentID
+	if parentID == "" && pageType == "page" && r.URL.Query().Get("root-level") != "true" {
+		parentID = s.spaces[spaceKey].HomepageID
+	}
+
 	p := &Page{
 		ID:       s.newID(),
 		Title:    payload.Title,
 		Type:     pageType,
 		SpaceKey: spaceKey,
-		ParentID: payload.ParentID,
+		ParentID: parentID,
 		Version:  1,
 		Body:     payload.Body.Value,
 	}
