@@ -5,8 +5,8 @@ go 1.27.5
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/bmatcuk/doublestar/v4 v4.10.7
-	github.com/chromedp/cdproto v0.162.2
-	github.com/chromedp/chromedp v0.24.8
+	github.com/chromedp/cdproto v0.162.7
+	github.com/chromedp/chromedp v0.25.0
 	github.com/d2lang/d2 v0.12.0
 	github.com/d2lang/mathjax-go v0.1.2
 	github.com/d2lang/util-go v0.2.0
