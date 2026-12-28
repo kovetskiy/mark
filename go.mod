@@ -7,7 +7,7 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.7
 	github.com/chromedp/cdproto v0.162.2
 	github.com/chromedp/chromedp v0.24.8
-	github.com/d2lang/d2 v0.11.0
+	github.com/d2lang/d2 v0.12.0
 	github.com/d2lang/mathjax-go v0.1.2
 	github.com/d2lang/util-go v0.2.0
 	github.com/dreampuf/mermaid.go v0.7.3
@@ -37,7 +37,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mazznoer/csscolorparser v0.2.0 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
-	golang.org/x/exp v0.0.0-20261124000051-d6646c509b6d // indirect
+	golang.org/x/exp v0.0.0-20261218190411-d2ce13eaf1d9 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
 )
