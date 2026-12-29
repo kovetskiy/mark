@@ -610,3 +610,57 @@ func TestGatewayGetChildPagesOfAFolder(t *testing.T) {
 	_, err = api.GetChildPages(context.Background(), "424242")
 	require.ErrorIs(t, err, confluence.ErrNotFound)
 }
+
+func TestGatewayInlineCommentsPaginate(t *testing.T) {
+	api, server := newGatewayAPI(t)
+	post := server.AddPage("DOCS", "Guide", "blogpost", "")
+	server.SetFail(func(r *http.Request) (int, string, bool) {
+		if !strings.HasSuffix(r.URL.Path, "/api/v2/blogposts/"+post.ID+"/inline-comments") {
+			return 0, "", false
+		}
+		assert.Equal(t, "current", r.URL.Query().Get("status"))
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			return http.StatusOK, `{"results":[{"properties":{"inlineMarkerRef":"one","inlineOriginalSelection":"first"}}],
+				"_links":{"next":"/wiki/api/v2/blogposts/123/inline-comments?cursor=a%2Bb"}}`, true
+		case "a+b":
+			return http.StatusOK, `{"results":[{"properties":{"inlineMarkerRef":"two","inlineOriginalSelection":"next"}}]}`, true
+		default:
+			return http.StatusBadRequest, "{}", true
+		}
+	})
+	comments, err := api.GetInlineComments(t.Context(), post.ID)
+	require.NoError(t, err)
+	require.Len(t, comments.Results, 2)
+	assert.Equal(t, "inline", comments.Results[0].Extensions.Location)
+	assert.Equal(t, "one", comments.Results[0].Extensions.InlineProperties.MarkerRef)
+	assert.Equal(t, "next", comments.Results[1].Extensions.InlineProperties.OriginalSelection)
+}
+
+func TestGatewayInlineCommentsFailOnUnavailableListing(t *testing.T) {
+	api, server := newGatewayAPI(t)
+	page := server.AddPage("DOCS", "Guide", "page", "")
+	server.SetFail(func(r *http.Request) (int, string, bool) {
+		if strings.HasSuffix(r.URL.Path, "/inline-comments") {
+			return http.StatusNotFound, "{}", true
+		}
+		return 0, "", false
+	})
+	comments, err := api.GetInlineComments(t.Context(), page.ID)
+	require.ErrorIs(t, err, confluence.ErrNotFound)
+	assert.Nil(t, comments)
+}
+
+func TestGatewayInlineCommentsRejectMissingMarkerRef(t *testing.T) {
+	api, server := newGatewayAPI(t)
+	page := server.AddPage("DOCS", "Guide", "page", "")
+	server.SetFail(func(r *http.Request) (int, string, bool) {
+		if strings.HasSuffix(r.URL.Path, "/inline-comments") {
+			return http.StatusOK, `{"results":[{"properties":{"inlineOriginalSelection":"text"}}]}`, true
+		}
+		return 0, "", false
+	})
+	comments, err := api.GetInlineComments(t.Context(), page.ID)
+	require.ErrorContains(t, err, "marker reference")
+	assert.Nil(t, comments)
+}
