@@ -360,7 +360,8 @@ By default, mark provides several built-in templates and macros:
   * NoPanel: Determines whether Confluence will display a panel around the excerpted content (optional, default: false)
 
 * template: `ac:excerpt` to create an excerpt and include it in the page
-  * Excerpt: The text you want to include
+  * Body: Rich content to include, as with `ac:column`. Markdown and storage-format markup are rendered. Use this only for trusted content.
+  * Excerpt: Plain text to include when Body is empty. XML characters are escaped.
   * Name: Allows you to identify this macro so that you can add multiple Excerpt macros to one page and use a specific one on another page using the Excerpt Include macro (optional, cloud only)
   * OutputType: Determines whether the content of the Excerpt macro body is displayed on a new line or inline (optional, options: "BLOCK" or "INLINE", default: BLOCK)
   * Hidden: Hide the excerpt content (optional, default: false)
