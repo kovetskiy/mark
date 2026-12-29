@@ -427,11 +427,7 @@ func loadTemplate(
 		return nil, false, fmt.Errorf("unable to read template file %q: %w", path, err)
 	}
 
-	body = bytes.ReplaceAll(
-		body,
-		[]byte("\r\n"),
-		[]byte("\n"),
-	)
+	body = mdsource.Normalize(body)
 
 	// An included file may mark regions as not for Confluence just as the
 	// document that includes it can. Stripping happens per file as each is
