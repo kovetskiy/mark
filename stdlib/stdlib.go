@@ -324,7 +324,7 @@ func templates(ctx context.Context, users UserLookup) (*template.Template, error
 			`<ac:parameter ac:name="hidden">{{ if .Hidden }}{{ .Hidden | xmlesc }}{{ else }}false{{ end }}</ac:parameter>`,
 			`<ac:parameter ac:name="atlassian-macro-output-type">{{ if .OutputType }}{{ .OutputType | xmlesc }}{{ else }}BLOCK{{ end }}</ac:parameter>`,
 			`<ac:rich-text-body>`,
-			`{{ .Excerpt | xmlesc }}`,
+			"{{ if .Body }}\n\n{{ .Body }}\n\n{{ else }}{{ .Excerpt | xmlesc }}{{ end }}",
 			`</ac:rich-text-body>`,
 			`</ac:structured-macro>`,
 		),

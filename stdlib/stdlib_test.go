@@ -280,3 +280,44 @@ func TestNilConfluenceAPIIsNoLookup(t *testing.T) {
 	require.NoError(t, lib.Templates.ExecuteTemplate(&out, "ac:link:user", struct{ Name string }{"x"}))
 	assert.Equal(t, "x", out.String())
 }
+
+func TestExcerptBodyAndEscapedText(t *testing.T) {
+	lib, err := New(t.Context(), nil)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name string
+		data map[string]any
+		body string
+	}{
+		{
+			name: "rich body",
+			data: map[string]any{
+				"Body": `<p><strong>Hello</strong> &amp; <ac:emoticon ac:name="tick"/></p>`,
+			},
+			body: `<p><strong>Hello</strong> &amp; <ac:emoticon ac:name="tick"/></p>`,
+		},
+		{
+			name: "plain text remains escaped",
+			data: map[string]any{"Excerpt": `<strong>Hello</strong> & more`},
+			body: `&lt;strong&gt;Hello&lt;/strong&gt; &amp; more`,
+		},
+		{
+			name: "body takes precedence",
+			data: map[string]any{"Body": "<em>Body</em>", "Excerpt": "fallback"},
+			body: "<em>Body</em>",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			require.NoError(t, lib.Templates.ExecuteTemplate(&out, "ac:excerpt", tt.data))
+			_, body, found := strings.Cut(out.String(), "<ac:rich-text-body>")
+			require.True(t, found)
+			body, _, found = strings.Cut(body, "</ac:rich-text-body>")
+			require.True(t, found)
+			assert.Equal(t, tt.body, strings.TrimSpace(body))
+		})
+	}
+}
